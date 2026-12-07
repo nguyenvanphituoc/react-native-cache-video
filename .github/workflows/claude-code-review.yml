@@ -105,7 +105,7 @@ jobs:
                  defined in REVIEW.md), or "No issues found"
                - how many of the changed files you read, and any you did not, with why
           claude_args: |
-            --model claude-opus-5-5
+            --model claude-sonnet-5-5
             --allowedTools "Read,Glob,Grep,Edit(.review/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),mcp__github_inline_comment__create_inline_comment"
 
       # A green check must mean a review was posted for this commit.
