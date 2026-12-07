@@ -14,7 +14,8 @@
       "package": "com.cachevideo.expoexample"
     },
     "plugins": [
-      "../app.plugin.js"
+      "../app.plugin.js",
+      "./plugins/withSceneLifecycle"
     ]
   }
 }

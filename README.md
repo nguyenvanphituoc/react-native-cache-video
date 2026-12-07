@@ -84,6 +84,39 @@ respects — the plugin adds no autolinking glue.
 > architecture, dev-client). The scrolling-list demo currently lives only in
 > [`example/`](./example) (`VideoList`).
 
+## Security
+
+The library runs a small HTTP server inside your app, so that the video player can read through
+the cache.
+
+**What the server does**
+
+- It listens on loopback only (`127.0.0.1` on Android; `127.0.0.1` and `::1` on iOS). Other
+  devices on the network cannot connect, and nothing is advertised over Bonjour.
+- `CacheManagerProvider` runs it while the app is in the foreground and stops it when the app
+  leaves the foreground.
+- It serves `GET` and `HEAD` only. Other methods are refused.
+- A request cannot choose a path on disk: cache file names are derived by the library, and unsafe
+  output from a custom `urlKeyExtractor` is hashed.
+
+**What it does not protect against**
+
+- **There is no authentication.** While the server runs, another app on the same device that finds
+  the port can use it: to fetch any `http(s)` address through your app, or to read a cached video
+  whose address it knows.
+- **Cached files are not encrypted.** They sit in your app's cache folder as downloaded.
+- **A cached segment is served without asking the origin again**, so an expired or revoked signed
+  URL does not remove the cached copy. Delete cached files with `clearCache`; with a
+  `cachePolicy` set, `removeCachedVideo` removes a single video.
+- This is a cache, not content protection (DRM).
+
+**Network settings in your app**
+
+The player talks to the server over plain HTTP on loopback; the server fetches from your origin
+using the scheme of the video URL, so use `https` origins. The [Expo config plugin](#use-with-expo)
+allows cleartext traffic to loopback only. In a React Native CLI app, if a Release build blocks
+requests to `127.0.0.1`, allow cleartext for `127.0.0.1` and `localhost` only, not for all traffic.
+
 ## Usage
 
 Support play with [react-native-video](https://github.com/react-native-video/react-native-video.git)
@@ -338,6 +371,15 @@ sequenceDiagram
 ```
 
 ## Changelog
+
+### 0.5.2 — patch: loopback-only proxy, refused methods, safe file names
+
+- No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs. The proxy binds to `127.0.0.1` only and no longer
+  advertises over Bonjour (`serviceName` is still accepted and ignored); unsupported methods get 405;
+  cached file names are never a raw address.
+- **Upgrade note:** videos cached under an unsafe custom `urlKeyExtractor` key download again once.
+  An extractor that throws or returns no string for a URL now gets 400 for it.
+  See `CHANGELOG.md`.
 
 ### 0.5.0 — HLS cache policy, signed-URL caching, list pre-caching, evict-cancel
 

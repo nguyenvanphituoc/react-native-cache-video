@@ -250,43 +250,28 @@ export class FileSystemManager {
     }
   }
 
+  // The callback only ever received the whole file, so it is read in one call.
+  // The native stream pauses between its 4 KB chunks, which made a cached
+  // segment take longer to serve than the player is willing to wait.
+  // `_bufferSize` is kept so existing callers still compile.
   async readStream(
     resourceURL: string,
     callback: (data: string, error?: Error) => void,
     format: Encoding = 'base64',
-    bufferSize: number = 4095
+    _bufferSize: number = 4095
   ) {
+    let data: string;
     try {
-      if (await this.existsFile(resourceURL)) {
-        let data = '';
-        FSManager.readStream(
-          // file path
-          resourceURL,
-          // encoding, should be one of `base64`, `utf8`, `ascii`
-          format,
-          // (optional) buffer size, default to 4096 (4095 for BASE64 encoded data)
-          // when reading file in BASE64 encoding, buffer size must be multiples of 3.
-          bufferSize
-        ).then((ifstream) => {
-          ifstream.open();
-          ifstream.onData((chunk) => {
-            // when encoding is `ascii`, chunk will be an array contains numbers
-            // otherwise it will be a string
-            data += chunk;
-          });
-          ifstream.onError((err) => {
-            callback('', err);
-          });
-          ifstream.onEnd(() => {
-            callback(data);
-          });
-        });
-      } else {
+      if (!(await this.existsFile(resourceURL))) {
         callback('', new Error('File not exist'));
+        return;
       }
+      data = await FSManager.readFile(resourceURL, format);
     } catch (error: any) {
       callback('', error);
+      return;
     }
+    callback(data);
   }
 
   async write(

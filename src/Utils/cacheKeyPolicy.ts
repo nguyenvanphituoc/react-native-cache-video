@@ -28,7 +28,8 @@ export interface NormalizeCacheKeyResult {
   key: string;
   filePath: string;
   /** true iff the fail-safe branch was taken (malformed/missing url, or the
-   * extractor threw) — key/filePath then fall back to the original url. */
+   * extractor threw or returned no string) — `key` then falls back to the original url (unchanged
+   * from 0.5.1); `filePath` is a hash of it, never the raw string. */
   usedFailSafe: boolean;
 }
 
@@ -60,6 +61,27 @@ export function getDefaultCacheKeyPolicy(): CacheKeyPolicyOptions | undefined {
 }
 
 const AMZ_PREFIX = 'x-amz-';
+
+// A file name is safe when it is non-empty and has no path separator, no `..`
+// and no control character — so `${folder}${name}` always lies inside folder.
+// eslint-disable-next-line no-control-regex
+const UNSAFE_NAME = /[/\\\u0000-\u001f\u007f]|\.\./;
+
+function isSafeFileName(name: string): boolean {
+  return typeof name === 'string' && name !== '' && !UNSAFE_NAME.test(name);
+}
+
+// A hashed name keeps the url's extension, as the default derivation does: iOS
+// cannot play a local video file without one.
+function hashedFileName(input: string, url: string): string {
+  const hash = hashFileName(input);
+  try {
+    const ext = getExtensionIfNeed(new URL(decodeURIComponent(url)).pathname);
+    return /^[A-Za-z0-9]+$/.test(ext) ? `${hash}.${ext}` : hash;
+  } catch (error) {
+    return hash;
+  }
+}
 
 function isDenylisted(paramName: string, denylist: string[]): boolean {
   const lower = paramName.toLowerCase();
@@ -100,8 +122,9 @@ function normalizedIdentity(
 
 /**
  * UC-NormalizeCacheKey Steps 1-6. Never throws (INV-02) — any failure
- * (missing/empty url, malformed url, an `urlKeyExtractor` that throws) falls
- * back to the ORIGINAL url string for both `key` and `filePath` (RH1).
+ * (missing/empty url, malformed url, an `urlKeyExtractor` that throws or
+ * returns no string) falls back to the ORIGINAL url string for `key` (RH1) and
+ * a hash of it for `filePath`.
  */
 export function normalizeCacheKey(
   url: string | undefined | null,
@@ -117,15 +140,34 @@ export function normalizeCacheKey(
   if (urlKeyExtractor) {
     try {
       const extracted = urlKeyExtractor(safeUrl);
-      return { key: extracted, filePath: extracted, usedFailSafe: false };
+      // An empty or non-string result is no identity (every such url would
+      // share one file), so it takes the fail-safe like a throw does.
+      if (typeof extracted === 'string' && extracted !== '') {
+        return {
+          key: extracted,
+          filePath: isSafeFileName(extracted)
+            ? extracted
+            : hashedFileName(extracted, safeUrl),
+          usedFailSafe: false,
+        };
+      }
     } catch (error) {
-      return { key: safeUrl, filePath: safeUrl, usedFailSafe: true };
+      // fall through to the fail-safe
     }
+    return {
+      key: safeUrl,
+      filePath: hashedFileName(safeUrl, safeUrl),
+      usedFailSafe: true,
+    };
   }
 
   // TS-REQ-url-missing: undefined/empty url — safe value, no crash.
   if (isNull(safeUrl)) {
-    return { key: safeUrl, filePath: safeUrl, usedFailSafe: true };
+    return {
+      key: safeUrl,
+      filePath: hashFileName(safeUrl),
+      usedFailSafe: true,
+    };
   }
 
   try {
@@ -139,8 +181,12 @@ export function normalizeCacheKey(
     return { key: hashedKey, filePath, usedFailSafe: false };
   } catch (error) {
     // Step 6: malformed URL (e.g. a raw `%` failing decodeURIComponent) never
-    // propagates — fail-safe to the original url.
-    return { key: safeUrl, filePath: safeUrl, usedFailSafe: true };
+    // propagates — key stays the original url, the file name is its hash.
+    return {
+      key: safeUrl,
+      filePath: hashFileName(safeUrl),
+      usedFailSafe: true,
+    };
   }
 }
 

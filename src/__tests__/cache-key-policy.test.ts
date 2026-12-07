@@ -137,7 +137,7 @@ describe('TASK-002: BDD scenarios', () => {
     expect(() => keyFor(malformed)).not.toThrow();
     expect(() => filePathFor(malformed)).not.toThrow();
     expect(keyFor(malformed)).toBe(malformed);
-    expect(filePathFor(malformed)).toBe(malformed);
+    expect(filePathFor(malformed)).not.toContain(malformed);
   });
 });
 
@@ -163,7 +163,7 @@ describe('UC-NormalizeCacheKey — Test Surface', () => {
       }).not.toThrow();
       expect(result!.usedFailSafe).toBe(true);
       expect(result!.key).toBe(malformed);
-      expect(result!.filePath).toBe(malformed);
+      expect(result!.filePath).not.toContain(malformed);
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { createContext, useEffect, useRef } from 'react';
+import React, { createContext, useEffect, useState } from 'react';
 
 import { CacheManager } from '../ProxyCacheManager';
 import { useIsForeground } from './useIsForeground';
@@ -40,14 +40,19 @@ export const CacheManagerProvider = ({
   devMode?: boolean;
   children: any;
 }) => {
-  const cacheManager = useRef<CacheManager>(
-    new CacheManager('react-native-cache-video', devMode)
+  // Built once, on the first render only (a lazy useState initializer).
+  // `useRef(new CacheManager(...))` constructed a manager on EVERY render
+  // (React discards all but the first), and each throwaway manager's
+  // BridgeServer constructor stopped the live native server in devMode
+  // (IOC-03, IOC-08).
+  const [cacheManager] = useState(
+    () => new CacheManager('react-native-cache-video', devMode)
   );
   //
   const isForeground = useIsForeground();
 
   useEffect(() => {
-    const server = cacheManager.current;
+    const server = cacheManager;
     // check with user define type guard to avoid undefined
     // apply cache policy that implement MemoryCachePolicyInterface
 
@@ -58,10 +63,10 @@ export const CacheManagerProvider = ({
     return () => {
       server.disableMemoryCache();
     };
-  }, [cachePolicy]);
+  }, [cacheManager, cachePolicy]);
 
   useEffect(() => {
-    const server = cacheManager.current;
+    const server = cacheManager;
     if (isForeground) {
       const port = portGenerate();
       // Result-aware start: terminal failure is already observable via
@@ -80,12 +85,12 @@ export const CacheManagerProvider = ({
     return () => {
       server.disableBridgeServer();
     };
-  }, [isForeground]);
+  }, [cacheManager, isForeground]);
 
   return (
     <CacheManagerContext.Provider
       value={{
-        cacheManager: cacheManager.current,
+        cacheManager,
       }}
     >
       {children}

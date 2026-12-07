@@ -1,6 +1,6 @@
 {
   "name": "react-native-cache-video",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "support cache video type mp4, mov, hls for cdn-preload-cached video in scrollview, flatlist",
   "main": "lib/commonjs/index",
   "module": "lib/module/index",
@@ -21,10 +21,13 @@
     "!android/gradle",
     "!android/gradlew",
     "!android/gradlew.bat",
+    "!android/src/test",
     "!android/local.properties",
     "!**/__tests__",
     "!**/__fixtures__",
     "!**/__mocks__",
+    "!**/__mock__",
+    "!**/*.test.*",
     "!**/.*"
   ],
   "scripts": {
@@ -168,7 +171,8 @@
   "eslintIgnore": [
     "node_modules/",
     "lib/",
-    "plugin/build/"
+    "plugin/build/",
+    "android/build/"
   ],
   "prettier": {
     "quoteProps": "consistent",
