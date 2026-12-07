@@ -29,3 +29,29 @@
 }
 
 @end
+
+// iOS 27 stops an app built with the iOS 27 SDK that does not adopt the UIScene
+// life cycle. RCTAppDelegate still builds and shows its window in
+// didFinishLaunching (before any scene connects); this delegate only attaches
+// that same window to the scene, so React Native starts exactly once.
+@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@implementation SceneDelegate
+
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)connectionOptions
+{
+  if (![scene isKindOfClass:[UIWindowScene class]]) {
+    return;
+  }
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  UIWindow *window = appDelegate.window;
+  window.windowScene = (UIWindowScene *)scene;
+  self.window = window;
+  [window makeKeyAndVisible];
+}
+
+@end
