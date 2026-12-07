@@ -59,6 +59,10 @@ android {
     jvmTarget = "17"
   }
 
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
+
   sourceSets {
     main {
       java.srcDirs += ["${project.buildDir}/generated/source/codegen/java"]
@@ -74,6 +78,9 @@ repositories {
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.nanohttpd:nanohttpd:2.3.1"
+
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "org.json:json:20231013"
 }
 
 react {

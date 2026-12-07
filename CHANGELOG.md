@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.5.2
+
+Patch release. No code change is needed in your app.
+
+### Fixes
+
+- **Local proxy is loopback only.** The Android and iOS proxy binds to `127.0.0.1` only and no longer advertises over Bonjour. The `serviceName` option is still accepted and ignored.
+- **Unexpected requests are refused.** Android answers methods other than GET and HEAD with 405, serves one waiter per request, and answers waiting requests with 503 when the proxy stops (iOS stop also answers 503). The JS bridge server answers 405 when no handler matches.
+- **Cache file names are always safe.** A cached file name is never a raw address; unsafe output from a custom `urlKeyExtractor` is hashed, and a request whose key cannot be derived gets 400.
+
+### Upgrade note
+
+Videos cached under an unsafe custom `urlKeyExtractor` key download again once after upgrading, because their file name changes. Default keys are unaffected.

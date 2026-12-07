@@ -885,6 +885,11 @@ export class CacheManager
             return res.send(400, 'text/plain', 'Bad Request');
           }
 
+          // KEY_NOT_DERIVED: no cache key → nothing fetched, nothing written.
+          if (CacheKeyPolicy.normalizeCacheKey(urlStr).usedFailSafe) {
+            return res.send(400, 'text/plain', 'Bad Request');
+          }
+
           const filePath = CacheKeyPolicy.filePathFor(
             urlStr,
             this.cacheFolder,

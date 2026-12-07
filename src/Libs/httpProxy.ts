@@ -314,6 +314,17 @@ export class BridgeServer implements BridgeServerInterface {
             (c.url === request.url || c.url === '*')
         );
 
+        // UC-03-DispatchToHandler: only zero matching handlers is refused. A
+        // matching handler that answers later (async) is never refused here.
+        if (callbacks.length === 0) {
+          new Response(request.requestId).send(
+            405,
+            'text/plain',
+            'Method Not Allowed'
+          );
+          return;
+        }
+
         for (const c of callbacks) {
           const response = new Response(request.requestId);
           const handled = await c.callback(request, response);

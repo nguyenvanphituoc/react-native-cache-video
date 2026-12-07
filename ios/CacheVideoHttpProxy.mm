@@ -105,9 +105,8 @@ RCT_EXPORT_METHOD(start:(double) port
         // but surfaces a reasoned NSError instead of a discarded BOOL.
         NSMutableDictionary* options = [NSMutableDictionary dictionary];
         options[GCDWebServerOption_Port] = @((NSUInteger)port);
-        if (serviceName != nil) {
-            options[GCDWebServerOption_BonjourName] = serviceName;
-        }
+        // Loopback only, no Bonjour advertisement; serviceName is accepted and ignored.
+        options[GCDWebServerOption_BindToLocalhost] = @YES;
         options[GCDWebServerOption_DisableBackgroundTask] = @YES;
 
 
@@ -132,9 +131,19 @@ RCT_EXPORT_METHOD(stop)
 {
     RCTLogInfo(@"Stopping HTTP bridge server");
     if (_webServer != nil) {
+        // Answer every waiting request (503) before dropping the blocks.
+        NSArray<GCDWebServerCompletionBlock>* pending = nil;
+        @synchronized (self) {
+            pending = [_completionBlocks allValues];
+            [_completionBlocks removeAllObjects];
+        }
+        for (GCDWebServerCompletionBlock block in pending) {
+            GCDWebServerDataResponse* stopped = [GCDWebServerDataResponse responseWithText:@"SERVER_STOPPED"];
+            stopped.statusCode = 503;
+            block(stopped);
+        }
         [_webServer stop];
         [_webServer removeAllHandlers];
-        [_completionBlocks removeAllObjects];
         _webServer = nil;
     }
 }

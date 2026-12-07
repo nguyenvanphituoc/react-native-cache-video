@@ -8,6 +8,7 @@ import {
 // import ListVideo from './components/VideoList';
 import ReadinessIndicator from './components/ReadinessIndicator';
 import SingleVideo from './components/SingleVideo';
+import TimingCheck from './components/TimingCheck';
 // https://res.cloudinary.com/dannykeane/video/upload/sp_full_hd/q_80:qmax_90,ac_none/v1/dk-memoji-dark.m3u8
 
 const LATE_MOUNT_DELAY_MS = 3000;
@@ -40,6 +41,7 @@ export default function App() {
           prefix="late mount"
         />
       )}
+      <TimingCheck uri="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" />
       {/* TEMP (TASK-009/010 validation probe): SingleVideo isolates proxy playback
           from the list's paging state race — revert to <ListVideo /> after validation */}
       <SingleVideo

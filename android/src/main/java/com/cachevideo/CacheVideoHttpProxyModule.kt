@@ -1,7 +1,9 @@
 package com.cachevideo
 
 import android.util.Log
+import com.cachevideo.httpServer.ProxyRequest
 import com.cachevideo.httpServer.Server
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -40,7 +42,7 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
 
     val requestedPort = port.toInt()
     Companion.port = requestedPort
-    server = Server(reactContext, requestedPort)
+    server = Server(requestedPort) { request -> emitRequest(request) }
     try {
       server?.start()
       promise.resolve(requestedPort)
@@ -49,6 +51,16 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
       stopServer()
       promise.reject("PORT_BIND_FAILED", e.message ?: "failed to start server", e)
     }
+  }
+
+  private fun emitRequest(request: ProxyRequest) {
+    val map = Arguments.createMap()
+    map.putString("url", request.url)
+    map.putString("type", request.type)
+    map.putString("requestId", request.requestId)
+    request.headers.forEach { (key, value) -> map.putString(key, value) }
+    request.postData?.let { map.putString("postData", it) }
+    reactContext.emitDeviceEvent(SERVER_EVENT_ID, map)
   }
 
   override fun stop() {
@@ -206,6 +218,7 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
 
   companion object {
     const val NAME = "CacheVideoHttpProxy"
+    private const val SERVER_EVENT_ID = "httpServerResponseReceived"
 
     // Shared across instances, matching the original Java static fields
     private var port: Int = 0
