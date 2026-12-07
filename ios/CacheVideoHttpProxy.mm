@@ -22,6 +22,26 @@ RCT_EXPORT_MODULE(CacheVideoHttpProxy)
                             withArgs:@[@"httpServerResponseReceived", body]];
 }
 
+- (GCDWebServerDataResponse *)serverStoppedResponse {
+    GCDWebServerDataResponse* response = [GCDWebServerDataResponse responseWithText:@"SERVER_STOPPED"];
+    response.statusCode = 503;
+    return response;
+}
+
+// Answer every waiting request (503) before dropping the blocks. Requests that
+// arrive after this see `_stopped` and are answered at once.
+- (void)answerPendingAsStopped {
+    NSArray<GCDWebServerCompletionBlock>* pending = nil;
+    @synchronized (self) {
+        _stopped = YES;
+        pending = [_completionBlocks allValues];
+        [_completionBlocks removeAllObjects];
+    }
+    for (GCDWebServerCompletionBlock block in pending) {
+        block([self serverStoppedResponse]);
+    }
+}
+
 - (void)initResponseReceivedFor:(GCDWebServer *)server forType:(NSString*)type {
     [server addDefaultHandlerForMethod:type
                           requestClass:[GCDWebServerDataRequest class]
@@ -31,9 +51,17 @@ RCT_EXPORT_MODULE(CacheVideoHttpProxy)
         int r = arc4random_uniform(1000000);
         NSString *requestId = [NSString stringWithFormat:@"%lld:%d", milliseconds, r];
 
-         @synchronized (self) {
-           [self->_completionBlocks setObject:completionBlock forKey:requestId];
-         }
+        BOOL stopped = NO;
+        @synchronized (self) {
+            stopped = self->_stopped;
+            if (!stopped) {
+                [self->_completionBlocks setObject:completionBlock forKey:requestId];
+            }
+        }
+        if (stopped) {
+            completionBlock([self serverStoppedResponse]);
+            return;
+        }
 
         NSMutableDictionary *combinedDict = [request.headers mutableCopy];
 
@@ -87,6 +115,7 @@ RCT_EXPORT_METHOD(start:(double) port
         // before creating a new one — reassigning without stopping leaks a
         // running server (contract: native-start.contract.md).
         if (_webServer != nil) {
+            [self answerPendingAsStopped];
             if (_webServer.isRunning) {
                 [_webServer stop];
             }
@@ -95,6 +124,9 @@ RCT_EXPORT_METHOD(start:(double) port
         }
 
         _webServer = [[GCDWebServer alloc] init];
+        @synchronized (self) {
+            self->_stopped = NO;
+        }
 
         [self initResponseReceivedFor:_webServer forType:@"POST"];
         [self initResponseReceivedFor:_webServer forType:@"PUT"];
@@ -131,17 +163,7 @@ RCT_EXPORT_METHOD(stop)
 {
     RCTLogInfo(@"Stopping HTTP bridge server");
     if (_webServer != nil) {
-        // Answer every waiting request (503) before dropping the blocks.
-        NSArray<GCDWebServerCompletionBlock>* pending = nil;
-        @synchronized (self) {
-            pending = [_completionBlocks allValues];
-            [_completionBlocks removeAllObjects];
-        }
-        for (GCDWebServerCompletionBlock block in pending) {
-            GCDWebServerDataResponse* stopped = [GCDWebServerDataResponse responseWithText:@"SERVER_STOPPED"];
-            stopped.statusCode = 503;
-            block(stopped);
-        }
+        [self answerPendingAsStopped];
         [_webServer stop];
         [_webServer removeAllHandlers];
         _webServer = nil;

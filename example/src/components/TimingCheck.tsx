@@ -9,11 +9,16 @@ import {
 import {
   RNCV_CACHE_STATUS,
   getServerState,
+  keyFor,
   subscribeServerState,
   useAsyncCache,
   type ServerState,
 } from 'react-native-cache-video';
-import { runTimingCheck, type TimingOutcome } from '../timing/timingCheck';
+import {
+  fetchOnHeaders,
+  runTimingCheck,
+  type TimingOutcome,
+} from '../timing/timingCheck';
 
 // U3 "Run timing" button + U4 readout (ux-behavior ExampleApp-Timing).
 // The readout shows only numbers measured in this run of the app.
@@ -42,7 +47,8 @@ function TimingCheck({ uri }: { uri: string }) {
     }
     setView('loading');
     const next = await runTimingCheck(cachedVideoUrl, {
-      fetchFn: (url) => fetch(url),
+      cacheKey: keyFor(uri),
+      fetchFn: fetchOnHeaders,
       now: () => Date.now(),
       onCacheStatus: (listener) => {
         const sub = DeviceEventEmitter.addListener(RNCV_CACHE_STATUS, listener);
@@ -51,7 +57,7 @@ function TimingCheck({ uri }: { uri: string }) {
     });
     setOutcome(next);
     setView(next.ok ? 'success' : 'error');
-  }, [cachedVideoUrl]);
+  }, [cachedVideoUrl, uri]);
 
   let readout = '';
   let readoutState: ViewState | 'empty' = view;

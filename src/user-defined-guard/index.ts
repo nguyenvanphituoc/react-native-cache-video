@@ -9,14 +9,18 @@ export function isMemoryCachePolicyInterface(
     return false;
   }
 
-  const own = Object.getOwnPropertyDescriptor(policy, 'dataSource');
-  const proto = Object.getPrototypeOf(policy);
-  const inherited = proto
-    ? Object.getOwnPropertyDescriptor(proto, 'dataSource')
-    : undefined;
+  // The accessor can sit anywhere up the chain (a subclass of a shipped policy).
+  let dataSource: PropertyDescriptor | undefined;
+  for (
+    let target = policy;
+    target && !dataSource;
+    target = Object.getPrototypeOf(target)
+  ) {
+    dataSource = Object.getOwnPropertyDescriptor(target, 'dataSource');
+  }
 
-  const hasDataSourceGet = Boolean(own?.get || inherited?.get);
-  const hasDataSourceSet = Boolean(own?.set || inherited?.set);
+  const hasDataSourceGet = Boolean(dataSource?.get);
+  const hasDataSourceSet = Boolean(dataSource?.set);
 
   return (
     typeof policy.onAccess === 'function' &&

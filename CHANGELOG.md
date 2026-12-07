@@ -2,7 +2,7 @@
 
 ## 0.5.2
 
-Patch release. No code change is needed in your app.
+Patch release. No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs (see the upgrade note).
 
 ### Fixes
 
@@ -15,3 +15,5 @@ Patch release. No code change is needed in your app.
 ### Upgrade note
 
 Videos cached under an unsafe custom `urlKeyExtractor` key download again once after upgrading, because their file name changes. Default keys are unaffected.
+
+A custom `urlKeyExtractor` must return a non-empty string for every URL the proxy serves, including HLS segments. If it throws or returns anything else, the proxy now answers 400 and that video does not play; 0.5.1 still played it. For URLs your rule does not cover, return a value that is unique to the URL, such as the URL itself.

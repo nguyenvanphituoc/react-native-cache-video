@@ -81,6 +81,20 @@ class ServerTest {
   }
 
   @Test
+  fun headKeepsTheAnswersHeaders() {
+    val f = pool.submit<Reply> { send("HEAD", "/a") }
+    awaitRequests(1)
+    server.respond(
+      seen[0].requestId, 206, "video/mp2t", b64("hello"), """{"Content-Range":"bytes 0-4/10"}"""
+    )
+    val r = f.get(10, TimeUnit.SECONDS)
+    assertEquals(206, r.status)
+    assertTrue(r.head, r.head.contains("Content-Range: bytes 0-4/10"))
+    assertTrue(r.head, r.head.contains("Content-Length: 5"))
+    assertEquals("", r.body)
+  }
+
+  @Test
   fun otherMethodsGet405AndAreNotForwarded() {
     for (m in listOf("POST", "PUT", "DELETE", "PATCH", "OPTIONS")) {
       assertEquals(m, 405, send(m, "/a").status)

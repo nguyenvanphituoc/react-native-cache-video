@@ -14,7 +14,8 @@ Run the same steps for version 0.5.1 and for the patch, on each phone listed in 
 4. Cold run: press **Run timing**. The readout shows time to first byte, total time and `hit` or `miss`.
    Record the first byte and total time as the cold numbers (expected `miss`).
 5. Warm run: without clearing the cache, press **Run timing** again. Record first byte and total time as the
-   warm numbers (expected `hit`).
+   warm numbers (also `miss`: the proxy fetches a playlist from the origin every time and keeps its copy for
+   when the origin is unreachable, so these numbers include the origin fetch).
 6. Repeat steps 3 to 5 at least three times and record the median of each number.
 
 How each of the four numbers is collected (same on 0.5.1 and on the patch):
@@ -26,8 +27,8 @@ How each of the four numbers is collected (same on 0.5.1 and on the patch):
 | Warm first byte (ms) | the readout's first byte time on the warm run (step 5) |
 | Warm total (ms) | the readout's total time on the warm run (step 5) |
 
-The hit or miss value is read from the `RNCV_CACHE_STATUS` event for that request and shown in the same
-readout. A cell is filled only from a readout seen on the phone.
+First byte is the time until the response headers arrive. The hit or miss value is read from the
+`RNCV_CACHE_STATUS` event for that asset and shown in the same readout. A cell is filled only from a readout seen on the phone.
 
 ## Real iPhone
 

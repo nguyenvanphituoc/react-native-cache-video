@@ -240,6 +240,7 @@ export class CacheManager
   // Enable-cycle token: results settling for a superseded cycle are ignored
   // (RH4 churn guard — UC-StartCacheServer INV-04).
   private _enableCycle = 0;
+  private _handlersRegistered = false;
   // True iff the last disable was the app-backgrounded stop (provider's
   // !isForeground branch) — lets reverseProxyURL name APP_BACKGROUNDED
   // instead of the generic not-started cause (UC-ResolvePlaybackUrl step 3).
@@ -748,8 +749,13 @@ export class CacheManager
     const cycle = ++this._enableCycle;
     this._stoppedByBackground = false;
     this.setServerState({ status: 'starting', port: null });
-    //
-    this.addRequestHandlers();
+    // Once per manager: the bridge server keeps its callbacks across stop, so
+    // registering on every enable would handle each request once more per
+    // foreground.
+    if (!this._handlersRegistered) {
+      this._handlersRegistered = true;
+      this.addRequestHandlers();
+    }
     // A missing cache-registry file must not kill server start (read side
     // degrades to an empty registry).
     this.loadCacheFromStorage().catch(() => {});

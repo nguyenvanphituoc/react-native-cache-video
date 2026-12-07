@@ -32,4 +32,9 @@ describe('isMemoryCachePolicyInterface', () => {
   it('returns true for the shipped LFU policy', () => {
     expect(isMemoryCachePolicyInterface(new LFUPolicy(5))).toBe(true);
   });
+
+  it('returns true for a subclass of a shipped policy', () => {
+    class AppPolicy extends LFUPolicy {}
+    expect(isMemoryCachePolicyInterface(new AppPolicy(5))).toBe(true);
+  });
 });

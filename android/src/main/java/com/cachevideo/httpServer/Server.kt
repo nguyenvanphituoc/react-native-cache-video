@@ -145,14 +145,14 @@ class Server(port: Int, private val onRequest: (ProxyRequest) -> Unit) :
     return answer
   }
 
-  // HEAD gets the status, type and length of the answer but no body bytes.
+  // HEAD gets the status, headers and length of the answer but no body bytes.
   private fun withoutBody(answer: Response): Response {
     val length = answer.data?.available() ?: 0
-    val head = newFixedLengthResponse(
-      answer.status, answer.mimeType, ByteArrayInputStream(ByteArray(0)), 0
-    )
-    head.addHeader("Content-Length", length.toString())
-    return head
+    answer.data = ByteArrayInputStream(ByteArray(0))
+    if (answer.getHeader("Content-Length") == null) {
+      answer.addHeader("Content-Length", length.toString())
+    }
+    return answer
   }
 
   fun respond(

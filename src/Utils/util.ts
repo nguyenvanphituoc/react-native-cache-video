@@ -390,9 +390,12 @@ export function absoluteFilePath(
       // make new filePath in include byteRange
       // current file path have format: <folder>/<prefix>-<hashname>.<extension>
       // add byte range to file path before extension
+      // Only the file name's own extension moves: a dot in a folder name (an
+      // Android package) stays put, and a name without one gains no dot.
       const fileExt = getExtensionIfNeed(filePath);
-      const fileName = filePath.replace(`.${fileExt}`, '');
-      const newFilePath = `${fileName}-${offset}-${length}.${fileExt}`;
+      const suffix = fileExt ? `.${fileExt}` : '';
+      const fileName = filePath.slice(0, filePath.length - suffix.length);
+      const newFilePath = `${fileName}-${offset}-${length}${suffix}`;
       return newFilePath;
     }
   }

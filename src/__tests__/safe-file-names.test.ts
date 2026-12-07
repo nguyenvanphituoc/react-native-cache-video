@@ -36,7 +36,7 @@ describe('UC-04: safe cache file names', () => {
     ];
     for (const r of cases) {
       expect(r.usedFailSafe).toBe(true);
-      expect(r.filePath).toMatch(/^[0-9A-F]+$/);
+      expect(r.filePath).toMatch(/^[0-9A-F]+(\.mp4)?$/);
     }
     // key is unchanged from 0.5.1: the original string
     expect(cases[2]!.key).toBe('https://cdn.example.com/video%.mp4');
@@ -45,11 +45,21 @@ describe('UC-04: safe cache file names', () => {
   it('unsafe extractor output is hashed; safe output is unchanged', () => {
     const via = (out: string) =>
       normalizeCacheKey(GOOD, { urlKeyExtractor: () => out });
-    for (const bad of ['a/b', 'a\\b', '..', '../x', '', 'a\u0000b', 'a\nb']) {
+    for (const bad of ['a/b', 'a\\b', '..', '../x', 'a\u0000b', 'a\nb']) {
       const r = via(bad);
       expect(r.key).toBe(bad);
-      expect(r.filePath).toMatch(/^[0-9A-F]+$/);
+      // the url's extension survives hashing
+      expect(r.filePath).toMatch(/^[0-9A-F]+\.mp4$/);
       expect(r.usedFailSafe).toBe(false);
+    }
+    for (const none of ['', undefined, null, 7] as unknown as string[]) {
+      const r = via(none);
+      expect(r.usedFailSafe).toBe(true);
+      expect(r.key).toBe(GOOD);
+      expect(r.filePath).not.toBe(
+        normalizeCacheKey(`${GOOD}?v=2`, { urlKeyExtractor: () => none })
+          .filePath
+      );
     }
     expect(via('my-key.mp4').filePath).toBe('my-key.mp4');
   });

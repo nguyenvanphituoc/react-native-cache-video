@@ -341,10 +341,11 @@ sequenceDiagram
 
 ### 0.5.2 — patch: loopback-only proxy, refused methods, safe file names
 
-- No code change is needed in your app. The proxy binds to `127.0.0.1` only and no longer
+- No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs. The proxy binds to `127.0.0.1` only and no longer
   advertises over Bonjour (`serviceName` is still accepted and ignored); unsupported methods get 405;
   cached file names are never a raw address.
 - **Upgrade note:** videos cached under an unsafe custom `urlKeyExtractor` key download again once.
+  An extractor that throws or returns no string for a URL now gets 400 for it.
   See `CHANGELOG.md`.
 
 ### 0.5.0 — HLS cache policy, signed-URL caching, list pre-caching, evict-cancel
