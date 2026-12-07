@@ -11,9 +11,11 @@ Patch release. No code change is needed in your app, unless a custom `urlKeyExtr
 - **A provider re-render no longer stops the proxy.** `CacheManagerProvider` built a new cache manager on every render, and in dev mode (the default) each one stopped the running server while the state still said `ready`, so playback stalled after the first re-render. The manager is now built once per mounted provider.
 - **`cachePolicy` is optional again.** A `CacheManagerProvider` mounted without `cachePolicy` threw a TypeError, because `isMemoryCachePolicyInterface(undefined)` threw instead of answering `false`. The guard now returns a plain `true` or `false` for any value.
 - **Cache file names are always safe.** A cached file name is never a raw address; unsafe output from a custom `urlKeyExtractor` is hashed, and a request whose key cannot be derived gets 400.
+- **Cached segments are served quickly.** A cached file was read from disk in 4 KB pieces with a pause between each, which on iOS could take longer than the player waits, so a reopened video stayed blank. It is now read in one call.
+- **Escapes in an origin address are kept.** The proxy decoded the address one time too many, so `%25`, `%20` or `%26` were altered before the fetch, and an address with `%25` got 400.
 
 ### Upgrade note
 
-Videos cached under an unsafe custom `urlKeyExtractor` key download again once after upgrading, because their file name changes. Default keys are unaffected.
+Videos cached under an unsafe custom `urlKeyExtractor` key download again once after upgrading, because their file name changes. Default keys are unaffected, except for an address containing `%25` followed by two hex digits, which downloads again once. For addresses with escapes, the proxy now gives a custom `urlKeyExtractor` the original address, as pre-caching already did, so those may download again once too.
 
 A custom `urlKeyExtractor` must return a non-empty string for every URL the proxy serves, including HLS segments. If it throws or returns anything else, the proxy now answers 400 and that video does not play; 0.5.1 still played it. For URLs your rule does not cover, return a value that is unique to the URL, such as the URL itself.

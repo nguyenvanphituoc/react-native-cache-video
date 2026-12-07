@@ -186,23 +186,14 @@ export function reverseProxyURL(reqUrl: string, port: number): string {
 }
 
 export function getOriginURL(reqUrl: string, port: number) {
-  // R1/R10 — TOTAL by contract: returns a string or null, never throws.
-  // Two ways this used to throw, both leaving the proxy's async request
-  // handler with a rejected promise and NO response sent, which hangs the
-  // request until the player times out (measured on an iOS simulator: 8s+,
-  // zero bytes):
-  //   1. `new URL(...)` on a request path the server could not parse.
-  //   2. `decodeURIComponent('%')` -> URIError: URI malformed. This is the
-  //      exact "raw %" case R1 names, and it was still live.
+  // R1/R10 — TOTAL by contract: returns a string or null, never throws. A throw
+  // here left the request handler with no response sent, which hangs the player.
   try {
     const url = new URL(`${LOCALHOST}:${port}` + reqUrl);
-    const encodedURLString = url.searchParams.get(QUERY_ORIGIN_PATH) ?? '';
-
-    if (!encodedURLString) {
-      return null;
-    }
-
-    return decodeURIComponent(encodedURLString);
+    // `searchParams.get` already decodes what `reverseProxyURL` encoded.
+    // Decoding again altered the origin's own escapes (`%25`, `%20`, `%26`),
+    // so the wrong address was fetched.
+    return url.searchParams.get(QUERY_ORIGIN_PATH) || null;
   } catch {
     // Caller answers 400 — an error the player can act on, unlike a hang.
     return null;
