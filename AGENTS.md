@@ -3,79 +3,198 @@
 
 ## Enforcement model
 
-A three-phase Shape Up loop orchestrated by `/tech-lead`. Invariants live in the runtime, not this file — expect hook denials, not arguments.
+A three-phase Shape Up loop driven by `/ship` — the `building` skill, in your own session. The loop is guidance you follow; the runtime holds five things and nothing more, so expect hook denials and gate answers, not arguments:
 
-Skills and commands are named short throughout this file; every one of them resolves only under the plugin's namespace — `Skill(shapeup-sdlc-plugin:orient)`, `/shapeup-sdlc-plugin:ship`. A bare name is not a typo you get a warning for: an unknown skill name is rejected upstream of the hook layer, so the dispatch fires no hook, leaves no decision row, and is answered by improvisation.
+- **The receipt.** Opening a run writes a receipt (with the run's id, the intake's digest and the plugin copy that answered), the launch record, and the pointer every hook reads. A run that left no receipt did not happen.
+- **The gate resolver.** Every gate resolves from an answer the gate agent records under its own name, and the decision's source is written to a ledger. An answer chooses among the answers a gate allows; it never supplies the evidence that makes one allowed.
+- **The T0 witness.** A scope's fixtures are run, scored against the last kept attempt, and the artifact is hashed. The tree moves forward only when the score strictly improves.
+- **The write fence.** While an order has no result, a write outside that order's substrate is refused. Writing a committed file whose text names a run-trace path or a board id is refused at the write.
+- **The dispatch receipts.** Each dispatch leaves a row naming the agent the host says ran, with the tokens, duration and model the host measured beside the model the call asked for, so "the artifact exists" is never mistaken for "the shipped worker produced it", and "the record asked for this model" is never mistaken for "this model ran". The row also names the rules the kernel chose for that order (by revision), so which rules a worker had is a record and not a recollection.
 
-- Hook-denied: dispatching a worker without a schema-valid WorkOrder, writing outside the scope's substrate, stopping a run with no receipt (the run's first act writes one).
-- Attested, not assumed: a dispatch leaves a receipt naming the skill that ran, and ingest refuses an orchestrated result that has none. A dispatch that fails is answered by the sub-agent improvising the craft, which every other check accepts — so "the artifact exists" is not evidence that the shipped skill produced it. `--no-receipt-check` is the way through when the receipt channel itself fails.
-- GATE L2 is advisory — warns when EVAL runs over unfinished tasks, permits the call (per-machine board, operator asked; ADR-0001) — a signal, not a bug.
-- Sign-off is a file: each gate resolves from the answer set (`ci`/`guarded`/`interactive`) — cross, stop for the PO, or abort; the decision's source is ledgered.
-- **Your scope cut decides your concurrency, not the dial.** Two scopes that both declare a write to one path never build at the same time: `shared` substrate is the sanctioned escape from disjointness, and an edit is read-modify-write, so concurrent writers silently drop each other's work. An entry point listed as writable by five scopes therefore builds five scopes one at a time whatever `--parallel-scopes` says. The run states the ceiling its contracts actually permit before dispatching anything, as a BUILD-order line — a peak below that ceiling is a dispatch problem, a ceiling below the dial is a scope-cut problem, and only the second is fixable by re-cutting. The fix is a cut where exactly one scope owns each entry point. Note the ceiling is narrated, not gated: it does not travel in the ⏸ L1b block, so an unattended run carries it only in its log.
-- The build+eval loop breaks only three ways ✦: EVAL PASS → QA → Ship; outer `round_budget` exhausted; opt-in `wall_clock_budget_s` tripped (the wall-clock axis event counters miss). Budget trips route to GATE H — ship what's green, never kill the run from outside. A scope exhausting its per-scope `attempt_budget` (T0 attempts) queues a GATE H proposal, never blocks the round.
+Everything else in the workflow below — sequencing the phases, applying a worker's result to the board, counting attempts against the budget, linting the spec, the census, the ship report — is the loop's own discipline, written down in the skill and checked by nothing but the PO and the evaluator. Where this file says "the loop does X", no script verifies it.
+
+- Hook-denied: dispatching a worker without a schema-valid WorkOrder; writing outside the live order's substrate; writing a path a different dispatch's order owns; writing a committed file whose text names a run-trace path or a board id.
+- **The tier-direction rule is refused at the write.** A committed file cannot carry a `.shapeup/` path or a `TASK-NNN` id — boards renumber per machine and the run trace is gitignored, so either one resolves only where it was written. The knowledge base is outside the rule: those files are instructions, not references anyone resolves.
+- **Attested, not assumed.** A dispatch leaves a receipt naming the plugin's own agent as the host resolved it. A dispatch that fails is answered by the sub-agent improvising the craft, which every other check accepts — so the receipt, not the artifact, is the evidence the shipped skill produced it.
+- A run is unattended: the gate agent answers each gate in the PO's place — cross or abort — and the decision's source is ledgered. The Round Close gate is advisory over unfinished tasks and warns instead of blocking, but a board with no tasks at all can never cross it; the Ship Sign-off gate reads the census file, the run's QA record (was a hunt owed, and did it run a charter or get an explicit `skip`) and the models on the dispatch receipts (no `exec` or `eval` worker ran below the floor; a model other than the one the launch record asked for is written into the gate's row, not refused) and nothing else before any answer may say `ship`.
+- **Every run ends on a record.** Closing a run writes its status, its cause and its timestamp, and retires the fence's pointer, so an ended run stops fencing the checkout. A `shipped` ending is refused unless a Ship Sign-off row of the same run says `ship`, and the record names that sign-off; `escalated` and `aborted` need none. No gate waits for a person: the gate agent answers it in the session that reached it, and a run that cannot go on closes `escalated` or `aborted` with its reason. A run reflects on itself *before* it closes, at every ending, and the close writes the run's row in a local cross-run index from the kernel's own records — the counts a lesson must clear are never the loop's own.
+- **Your scope cut decides your concurrency.** Two scopes that both declare a write to one path never build at the same time: an edit is read-modify-write and concurrent writers silently drop each other's work. The fence enforces each scope's substrate; reading the contracts for overlap before releasing scopes together is the loop's job.
+- The build+eval loop breaks only two ways: the evaluation passes → QA → Ship; or the outer `round_budget` is exhausted. A scope exhausting its per-scope `attempt_budget` queues a Cut-List Review proposal and never blocks the round; budget trips route to the Cut-List Review, so what is green ships and the run is never killed from outside.
+
+### Enforcement by host
+
+The five things above are described for Claude Code, where every one is wired. On Codex and the ChatGPT desktop
+app (installed as a plugin, or with `npx shapeup-sdlc init --target codex`; experimental) the table is what holds:
+
+| Held by the runtime | Claude Code | Codex / ChatGPT desktop |
+|---|---|---|
+| The receipt, the gate resolver, the T0 witness | yes | yes — they are commands, not hooks |
+| The write fence and the tier-direction rule | yes | yes, from the patch text — once the plugin's hooks are trusted; a run checks this when it opens and stops if the fence does not answer |
+| The safety spine on shell commands, secret reads included | yes | yes |
+| A dispatch without a valid WorkOrder is refused | yes | yes — the order is read from the dispatch message |
+| The dispatch receipts | yes | partly — the host records that the agent started and the model it ran on; which skill it loaded is the worker's own word, labelled so |
+| A lesson cited from a dispatch receipt | yes | **no** — no receipt there names a skill the host attested |
+| The rule selector (the kernel chooses the rules an order loads) | yes | yes — it is a command run when the order opens |
+| A worker limited to a short tool list | yes | **no** — the write fence and the safety spine bound it |
+
+ChatGPT on the web runs no hooks and no local kernel, and is not a supported host. A model outside the Claude family
+must be ranked by the model floor or named at launch with `--accept-unranked-models`.
+
+### Workflow at a Glance
+
+```mermaid
+flowchart TD
+    Shaping["Phase 1 — Shaping\n(Set Boundaries, Find the Elements, Risks & Rabbit Holes)"]
+    Betting{"Phase 2 — Betting\nPO decides"}
+    Intake["Intake & Config"]
+    Orient["Orient Review"]
+    Requirements["Requirements + Analyze\n(reviewed at Board Review)"]
+    Wiring["Wiring Review"]
+    Board["Board Review"]
+    Round["BUILD round\n(dispatch, T0-verify)"]
+    Close["Round Close"]
+    Verdict["Verdict"]
+    QA["QA Edge Hunt"]
+    Cut["Cut-List Review"]
+    Ship["Ship Sign-off"]
+    Retro["Retro Ownership"]
+
+    Shaping --> Betting
+    Betting -- bet --> Intake
+    Betting -- reject --> Shaping
+    Intake --> Orient --> Requirements --> Wiring --> Board --> Round
+    Round --> Close --> Verdict
+    Verdict -- FAIL --> Round
+    Verdict -- PASS --> QA --> Cut
+    Round -- "round_budget exhausted" --> Cut
+    Cut --> Ship --> Retro
+```
+
+### Gate names
+
+Every gate below is answered by the gate agent, which stands in for the PO, reads the run's decision log first, and writes a baseline and a decision for each gate. This document and the commands call a gate by its
+plain name; the last column is the machine id the same gate carries in `decisions.jsonl`,
+`gates.jsonl` and the retired answer files, and is the only place an id appears here.
+
+| Gate | What it checks | Who answers | Id in ledgers and answer files |
+|------|-----------------|-------------|------|
+| Intake & Config | Model/budget matrix set, worker roster confirmed on disk | gate agent | `L0` |
+| Orient Review | The Scout's code-surface map and spike findings, before any board exists | gate agent | `L1a` |
+| Wiring Review | `wiring-map.md` — every use case traced to its seam and entry point | gate agent | `L1a.5` |
+| Board Review | The scope board and substrate disjointness — where scope is actually decided | gate agent | `L1b` |
+| Round Close | Board 100% done and T0-green, before the round's work goes to evaluation (see note) | gate agent | `L2` |
+| Verdict | The evaluator's PASS/FAIL judgment for the round | gate agent | `L3` |
+| QA Edge Hunt | Exploratory findings outside what the evaluation already probed — never a verdict | gate agent | `QA` |
+| Cut-List Review | The stop census and its baseline comparison — what ships, what's cut | gate agent | `H` |
+| Ship Sign-off | Final go/no-go, gated on the Cut-List Review's census | gate agent | `L4` |
+| Retro Ownership | Whether the run taught anything worth filing, and which skill owns each lesson, before it's written to the knowledge base | gate agent | `COACH-1` |
+
+**Note on Round Close:** a board with literally zero tasks can never auto-proceed here — the resolver forces
+a refusal no matter what is answered ("board 100%" of nothing proves nothing). A board
+with real tasks still unfinished *can* proceed past Round Close if the operator explicitly allows it; that
+choice is recorded as a flagged `warn`, not a silent pass — a signal that evaluation ran over
+incomplete work, not a bug in the harness.
+
+Four phrases recur below instead of symbols:
+
+- **Needs scope contracts** — the step requires `shapeup/<slug>/scopes/*.md`; the write fence is skipped, not failed, when no order carries a substrate.
+- **Test Surface** — the per-use-case rows the evaluation grades and QA and Ship status report against.
+- **Preflight** — the refusals made before planning is paid for: the worker roster and the model floor.
+- **QA finding** — logged with no verdict and no score; QA discovers, it never blocks.
 
 ### Phase 1 — Shaping (`/shapeup`)
 1. Set Boundaries → `/shapeup shaping`
 2. Find the Elements → `/shapeup breadboarding`
 3. Risks & Rabbit Holes → `/shapeup spike`
-(The completed pitch is formed by `shaping.md` + `breadboard.md`)
+(The completed pitch is formed by `shaping.md` + `breadboard.md`. The loop finds the breadboard beside the pitch or in `shaping/`, takes one named with `--breadboard`, or reads it inline in a single pitch file, and hands it to every planning step. Each breadboard Place with UI affordances becomes its own screen in the spec, and a run defers no Place: each is built as a screen.)
 
 ### Phase 2 — Betting (PO governance, no skill)
 Betting Table: PO decides; rejected pitches loop back to raw idea.
 
-### Phase 3 — Building
-| Step | Gate | Action |
-|------|------|--------|
-| Kick-off | ⏸ **L0** — Intake & Config (L0.8 model/budget matrix) + worker roster ✧ | `/translator` if non-English |
-| Orient (Scout) | ⏸ **L1a** — Orient Review | `/orient` |
-| Analyze | — (reviewed at L1b) | `/ba-pitch-analyzer` (`analyze`): spec tree + board (UC + Invariants + Test Surface ★); before Wire (needs its use cases) |
-| Wire | ⏸ **L1a.5** — Wiring Review ✚ | `/solution-architect` (`wire`): sole writer of committed `wiring-map.md` — per-UC engine → seam → entry-point call site → affordance, per `project-profile.md` |
-| Map Scopes | ⏸ **L1b** — Board Review (+ substrate disjointness lint) | `/scope-architect` (scope contracts ✦ — sole writer); traceability oracle advisory ✚ |
-| Build Vertically | ⏸ **L2** — Board 100% ✅ + T0-green ✦ | per dispatch: compile order → `/task-executor` (--order) → ingest result; T0-verified per attempt (fixtures + DB probe + seesaw ✦), substrate-sandboxed ✦. Scopes build **concurrently** ✦ — `--parallel-scopes N` caps it (default 4), a scope is released the moment its own dependencies are green, and a scope green in this round is skipped rather than rebuilt |
-| EVAL (once per round) | ⏸ **L3** — Verdict | `/spec-evaluator` (--order): spec- + test-surface-conformance ★, T0 citation ✦; refuted boxes/verdict applied by ingest |
-| FAIL → round r+1 | — | regression rule ★: bugs + full Test Surface of touched UC |
+### Phase 3 — Building (`/ship`)
 
-✦ = requires scope contracts (`shapeup/<slug>/scopes/*.md`); ✚ = requires the spine artifacts (`requirements.md`, `wiring-map.md`, `project-profile.md`). Traceability stays advisory until `covers:` is populated. Absent artifact ⇒ arm skipped (non-regression).
+`/ship <pitch>` runs this phase end to end, in your session, through the `building` skill. The step-by-step —
+which file each step reads and writes, what is sent to the gate agent, how a scope is built and retried — lives in
+that skill's phase table and nowhere else; this block keeps only the shape and what holds it.
 
-✧ **Two refusals, and they answer different questions.** Opening a run refuses outright when the worker skills are not on disk — the roster comes from the schema that defines it, so it cannot drift from a hand-kept list. That alone passes green on the two states that actually happen (installed but disabled, or a different version loaded), so the run's first act is one live canary dispatch, and the evidence is the hook layer's rather than the sub-agent's account of it. A run that cannot reach its workers stops before it spends anything, instead of reporting phases complete while none of the shipped craft was applied.
+| Step | Gate after it | Done by |
+|------|---------------|---------|
+| Kick-off (`/ship intake` alone: a non-English pitch gets an English copy and a glossary, and the run opens on the copy) | **Intake & Config** (preflight first: the worker roster and the model floor) | the loop |
+| Orient — the code surface the pitch touches, and its spikes | **Orient Review** | `orient` worker |
+| Requirements → Analyze (spec tree, board, Test Surface) → Wire (`wiring-map.md`) | **Wiring Review** | the loop (**plan**, no sub-agent) |
+| Map Scopes — scope contracts (needs scope contracts), substrates disjoint, every requirement graded, claimed or `CUT (PO-approved)` | **Board Review** | the loop (**plan**) |
+| Build Vertically — per scope, T0-verified per attempt, substrate-fenced (needs scope contracts); scopes whose contracts do not overlap build at once (`--parallel-scopes N`, default 4) | **Round Close** | `task-executor` worker |
+| Evaluation, once per round — spec and Test Surface conformance, T0 citation | **Verdict** (FAIL → the next round fixes the bugs and re-runs the touched use cases' Test Surface) | `spec-evaluator` worker |
+| QA Edge Hunt, after the first PASS — six lenses minus what the evaluation covered; findings with a repro, no verdict (`--no-qa` skips it) | **QA Edge Hunt** | `qa-edge-hunter` worker |
+| Census — QA findings, the discovery ledger, scopes out of attempts, compared with the baseline, never the ideal | **Cut-List Review**, then **Ship Sign-off** | the loop (`/ship stop`) |
+| Ship report (`REPORT.md`, frozen at Ship Sign-off), then reflection at every ending, then close | **Retro Ownership** | the loop |
 
+**Traceability.** Requirements registers the pitch's clauses as committed `REQ-<n>` rows, one atomic clause each,
+ids frozen once assigned. An acceptance criterion that grades one ends with `(covers: REQ-…)` — the edge a verdict
+travels back along. A new invariant found during the run becomes a `TS-INV-NN` Test Surface row.
 
-### QA Edge Hunt (`/qa-edge-hunter`, post-PASS, pre-ship)
-**Q0** Preflight → **Q1** Charter (6 lenses − EVAL-covered) → **Hunt** (repro required, findings `~` → ledger) → report (no verdict, no score). Skip with `--no-qa`.
+**Rules between the roles.** A PASS names every Test Surface row as its own criterion; a scope that did not go
+green in the round has its rows graded FAIL; every criterion graded FAIL reaches the next round, bug filed or not,
+addressed to the scope that owns its use case. A hunt that reached the app and ran no charter is a failed hunt: sent
+back once, then reported `not-hunted`, never as QA that ran. After a fix outside a run, `eval --single-pass`, and
+what remains becomes a new raw idea.
 
-### Ship & Triage
-- **SHIP S.0 / GATE H** — `/scope-hammer`: census (QA findings + discovered ledger + attempt-budget proposals ✦) → baseline comparison (never the ideal) → cut list; TL/PO promotes selected items only.
-- ⏸ **L4** — Ship Sign-off (shows QA status ★).
-- **Coach retro** — L4 feedback → `/coach`; GATE COACH-1 asks the PO which skill owns each rule (never assumes) → committed `shapeup/knowledge-base/<skill>.md` (team inherits on pull). Coachable: `/task-executor`, `/ba-pitch-analyzer`, `/qa-edge-hunter`; `/spec-evaluator` is not (single judge). Mechanism defects file to `knowledge-base/harness-defects.md` as Betting Table raw ideas, never worker steering.
-- Post-fix: `eval --single-pass` → remaining `~` + new feedback → new raw idea.
+**Planning runs under its own write fence.** Each **plan** substep is opened by an order that stamps its write
+contract; while one is open, the staged pitch and breadboard, the project profile, the run's receipts and ledgers
+and the order and result files are frozen, and the substep may write only its own artifact.
 
-### Discovered Tasks
-Everything discovered funnels into `.shapeup/<slug>/discovery/ledger.md` (Orient, task-executor P3.7, QA); a new invariant triggers `ba --tasks-only --from-discovered` → `TS-INV-NN` Test Surface row ★.
+**Two preflight refusals, before anything is spent.** Opening a run refuses when the worker skills are not on disk,
+and when the launch record's `exec` or `eval` model is below the floor (sonnet or above; `qa` is not checked, nor
+`eval` under `--no-eval`). Agents are defined with `model: inherit`, so the loop passes the record's model on every
+dispatch; Ship Sign-off reads the model each receipt says ran, refuses `ship` over a worker below the floor, and
+writes a model other than the record's into the gate's row and the ship report.
+
+**Ship Sign-off reads three things and nothing else** before any answer may say `ship`: the census file, the run's
+QA record (a run whose round passed needs a hunt that ran a charter, or the QA Edge Hunt gate answered `skip`), and
+the models on the dispatch receipts.
+
+**Lessons.** Before a run closes, at every ending, the loop proposes lessons from the kernel's own records, the gate
+agent answers Retro Ownership, and the kernel narrows `file` to `skip` unless a lesson's citations match rows it
+wrote and its failure class recurred or cost an attempt. A filed lesson starts on **probation**: later runs promote
+it, expire it or retire it as a defect. Outside a run, `/retro` files what a person decided — from feedback,
+`--scan` (the project on disk) or `--research <stack>` (official documentation only) — and asks the PO which reader
+owns each rule. Readers: `task-executor`, `qa-edge-hunter`, `orient`, **plan** and **building**; never
+`spec-evaluator` (single judge) and never the census. **Guidance never decides a gate**: a rule may add a question
+or a check to a gate block, never an answer, a skip or a wider substrate.
+
+Everything discovered funnels into `.shapeup/<slug>/discovery/ledger.md`; the loop appends each worker's
+discoveries from its result. A new invariant triggers a **plan** `spec` step in `reconcile` mode.
 
 ### Architectural Invariants
+- **The gate agent is the one agent that reads the run's history.** It is started anew at each gate and each question, reads the decision log first, and is the log's only writer; it is not a pipeline worker and takes no order. The loop never answers a gate in its place.
 - **Single judge** — verdict belongs to `spec-evaluator`; QA has no verdict, no score.
-- **EVAL exactly once per round** — QA sits after PASS, outside the loop.
-- **Ledger = single source of truth** — every discovery flow writes only its own section.
-- **QA is a level-up, not a gate** — `--no-qa` skips it; circuit breaker outranks the Hunter.
+- **Evaluation exactly once per round** — QA sits after PASS, outside the loop.
+- **Ledger = single source of truth** — every discovery flow writes only its own section, and the loop is the only writer of it.
+- **QA is a level-up, not a gate** — it never blocks on what it finds; `--no-qa` or a `skip` answer skips it on the record; the round budget outranks the Hunter. What it cannot do is go missing unrecorded: Ship Sign-off refuses `ship` over an owed hunt that never ran.
 - **Role separation** — Evaluator grades, task-executor fixes, QA discovers.
-- **Hill phase is mechanical ✦** — derived only from T0/T1/seesaw artifacts, never self-reported; the evaluator cites a T0 artifact it re-hashes itself.
-- **Envelope port (v1.0)** — every dispatch is WorkOrder in / WorkResult out; shared state has exactly one writer (the ingest step); malformed envelopes are hook-denied. Workers: stateless, craft-only, pipeline-blind.
+- **Envelope port** — every dispatch is WorkOrder in / WorkResult out; a malformed order is hook-denied; the loop checks a result against the schema before it applies it. Workers: stateless, craft-only, pipeline-blind.
+- **The witness is mechanical** — a verdict that cites T0 cites an artifact whose hash the evaluator re-computes; a green T0 is evidence about the fixtures, not about whether the feature was built.
 
 ## Setup & Execution
 
-- Orders/results live in `.shapeup/<slug>/orders|results/`; the envelope schemas ship inside the tech-lead skill.
-- The plugin's run entry points need a one-time permission grant — `npx shapeup-sdlc init` writes it into `.claude/settings.json` (`permissions.allow`); without it a headless run stalls at step one. That grant is necessary, not sufficient: it covers the run's own deterministic entry points, not the generic file edits every worker skill makes constantly, or any command a worker reaches for beyond the grant's own exact shape. A truly unattended run also needs a Claude Code permission mode that covers those (`acceptEdits` at minimum) — the plugin cannot grant that on your behalf.
-- Two storage tiers (ADR-0001): COMMITTED `shapeup/<slug>/` (shaping, spec, scopes, wiring-map, project-profile, requirements, hill, `REPORT.md` frozen at L4) vs GITIGNORED `.shapeup/` (board, orders/results, T0/eval/QA artifacts, ledgers, metrics, gate answers).
-- Every run has a `run_id` — the receipt mints it, and orders, T0 artifacts, trial rows, agent-call journal rows and hook decisions all carry it. It is the only key that separates two runs of the same feature: everything else (`order_id`, round/attempt) repeats. It is **not** a time boundary — a relaunch resumes the same run and reuses the key, so one `run_id` legitimately spans every launch after a paused gate or a kill, with hours of wall clock between them, and `orders/<id>.json` is rewritten by each. Anything measuring elapsed time reads the append-only records, never the span of a key. SHIP S.7 exports the run's records as fact tables under `.shapeup/exports/<run_id>/` before the run trace is superseded; a WorkResult carries no `run_id` and reaches it through `order_id`.
-- Every run projects a **run graph** — `.shapeup/<slug>/graph.jsonl`, append-only, written only by
-  `reduce graph`. Two families kept separate: work lineage (Run, Order, Result, Verdict, Trial,
-  GateDecision) and domain (Scope, UseCase, Requirement, Seam). It is derived from the artifacts,
-  never authored, so it can be deleted and rebuilt — and a run recorded before it existed backfills
-  on first touch. `--subgraph run` is the fast-forward as one bounded query; `--trace <node>` walks
-  a verdict back to the objective, the plan, the source, the execution record and the gate that
-  crossed it.
-- `/hill-chart` (skill `hill-chart`, not a pipeline worker — invoked directly, like `shapeup`) renders both the committed hill shards (`shapeup/<slug>/hill/<scope-id>.yml`, the mechanical phase from the invariant above) and the local run graph as one dashboard: a portfolio card per pitch, and per-pitch a Hill Chart, an attention list, a scope board, round history, and the run graph one click deeper. A pitch whose local run trace was cleaned up after shipping still renders — marked Archived — from its committed hill shards alone.
-- Contracts: markdown on disk, JSON on the wire; a single library reads/writes the file form.
+- Orders/results live in `.shapeup/<slug>/orders|results/`; the envelope schemas ship with the plugin runtime, not with any individual skill, so every worker validates against the same copy.
+- The plugin's run entry points need a one-time permission grant — `npx shapeup-sdlc init` writes it into `.claude/settings.json` (`permissions.allow`), and so does the plugin's own `/shapeup-sdlc-plugin:init` when the plugin is already installed (it does not register the plugin a second time at project scope); without it a headless run stalls at step one. That grant is necessary, not sufficient: it covers the run's own deterministic entry points, not the generic file edits every worker skill makes constantly, or any command a worker reaches for beyond the grant's own exact shape. A truly unattended run also needs a Claude Code permission mode that covers those (`acceptEdits` at minimum) — the plugin cannot grant that on your behalf. Two facts about how grants reach the run's workers, both measured: a worker dispatched inside a run takes its permissions from the project's settings file, not from flags given to the launching session, so a tool the workers need belongs in `permissions.allow`; and every work order names the plugin's kernel by absolute path, because a command that spells it through a variable is refused in a headless session before any permission rule is read.
+- The grant is necessary but sits under two more layers this plugin cannot reach either. A fresh
+  checkout is an **untrusted workspace**, and Claude Code discards the whole permission grant — every
+  rule in it, not only this one — until the workspace is trusted; the installer detects that state and
+  tells you, because trusting a directory to run code from is your decision to make, never a package's
+  to make for you. Above workspace trust sits Claude Code's own **auto-mode classifier**, which can
+  still block a call the grant already covers, invisibly to anything this plugin ships — no rule or
+  hook here can see it, let alone override it. When either layer stops an automated run, drive the
+  Build step by hand — write the order, dispatch, check the result, run T0 — one call at a time, until
+  the run can resume unattended again.
+- **The decision log** (`.shapeup/<slug>/decision-log.md`) holds one entry per gate and per question — the decision, the reason, the answers rejected, the files read, what it rests on and what it assumed. It carries the context from gate to gate and is what the PO reads after the run; the ship report prints it at the top, entries to look at first on top.
+- Two storage tiers: COMMITTED `shapeup/<slug>/` (shaping, spec, scopes, wiring-map, project-profile, requirements, `REPORT.md` frozen at Ship Sign-off) vs GITIGNORED `.shapeup/` (board, orders/results, T0/eval/QA artifacts, ledgers, metrics, gate answers, and the launch record).
+- **Opening a run stages nothing.** The run is driven by the loop in your session, so there is no script to copy into your project and no launch to authorise beyond the two kernel Bash rules; opening writes the run's own trace and the **launch record** (`.shapeup/<slug>/run-args.json` — the models, budgets, dial and skip switches the run was launched with), and a run already open keeps the record it has.
+- **A write the substrate does not cover is denied for as long as the dispatch is in flight, and no longer.** A dispatch is live from the moment its order is written until a result for *that* dispatch lands. The fence is armed by a pointer the loop sets when it opens an order, and it is enforced only while the pointer exists on disk: a missing pointer allows every write, which is why the loop sets and retires it through a command that reads it back instead of writing it by hand. **Every close retires the pointer**, so an escalated or aborted run stops fencing the checkout the moment it ends. An order the run left unanswered stays genuinely unresolved — un-fenced, but not done — until re-opening the run with `--force` writes a synthetic result for it, which is also what lets a count of attempts tell work nobody did apart from work that failed. What the fence gates is narrower than "the project": it is this assistant's own edit path (a direct file write or edit call) outside the live order's substrate; a shell command, `git`, or any other editor still writes straight through it. The committed tier is never a worker's to write: those files belong to the orchestrator, whose window is a phase boundary rather than the middle of somebody else's order.
+- **The knowledge base is a table of rules, and the kernel chooses from it.** A rule is a small file: a reader, a condition (the kind of order, the planning step, the project's archetype, the gate, the failure class an order carries), a status and a body of about a hundred words. When an order opens the kernel reads the order, applies each rule's condition, stays inside a token budget, writes the chosen rules to one file the worker reads, and records the set on the order and the dispatch receipt. A rule steers craft: it may add a question or a check to a gate block, never an answer. Some rules are checks the kernel runs itself over a scope's fixtures; they report to the worker and never move a verdict or a gate. The lint refuses a malformed rule, a condition nothing can emit, a rule for the judge or the census, and one that tells a gate what to answer. A project that still has the old whole-file layout is read as before until it is split; the installer splits it and keeps the old files.
+- Every run has a `run_id` — the receipt mints it, and orders, T0 artifacts, trial rows and hook decisions all carry it. It is the only key that separates two runs of the same feature: everything else (`order_id`, round/attempt) repeats. It is **not** a time boundary — `/ship` over an open run resumes the same run and reuses the key, so one `run_id` legitimately spans every session after a kill.
+- Contracts: markdown on disk, JSON on the wire.
 - Never hard-code a storage root — generated paths resolve through the shared path resolver.
-- The traceability oracle emits `.shapeup/<slug>/trace/report.json` from the spine artifacts.
+- Hooks file under the project root they find above the shell's working directory (a run pointer, the committed tier, or a git boundary), never under the folder a worker happened to `cd` into — so a sub-folder shell neither splits the decision ledger nor slips the substrate fence. Nor does a folder inside the project that only looks like one: a copy of a plugin, or a vendored package, with a `shapeup/` folder of its own is looked past while a run is open above it. A separate git repository inside the project is not looked past: it is taken as its own project, and the run's fence does not reach into it.
 <!-- HARNESS_END -->
