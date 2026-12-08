@@ -80,7 +80,8 @@ interface OriginErrorRejectionOutput {
 
 | Error Code | Condition | HTTP Status | Handling |
 |---|---|---|---|
-| `ORIGIN_ERROR_<status>` | origin returns non-2xx for a segment or playlist | passes through origin's real status | body passed through, never cached |
+| `ORIGIN_ERROR_<status>` | origin returns non-2xx for a segment, or for a playlist with no cached copy | passes through origin's real status | body `ORIGIN_ERROR`, never cached |
+| — | origin returns non-2xx for a playlist that has a cached copy | 200 (`STALE-FALLBACK`) | the cached copy is served and left unchanged |
 | `SEGMENT_WRITE_FAILED` | genuine disk/transport failure (unchanged from today) | 500 | existing path, unchanged |
 
 ## Test Surface

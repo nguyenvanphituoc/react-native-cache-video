@@ -55,6 +55,11 @@ export class OriginStatusRejectedError extends Error {
   }
 }
 
+/** Only a 2xx origin body may be stored (UC-OriginErrorRejection INV-01). */
+export function isSuccessStatus(status: number): boolean {
+  return status >= 200 && status <= 299;
+}
+
 // HTTP/2 origins deliver lowercase header names (same rationale as
 // PreCacheProvider's own contentLengthOf, generalized here so both the
 // media path and the HLS ingestion handlers share ONE implementation).
@@ -208,10 +213,7 @@ export class CacheFileRepository {
     originStatus?: number
   ): Promise<VerifyAndPromoteResult> {
     try {
-      if (
-        typeof originStatus === 'number' &&
-        (originStatus < 200 || originStatus > 299)
-      ) {
+      if (typeof originStatus === 'number' && !isSuccessStatus(originStatus)) {
         // ORIGIN_STATUS_REJECTED (BUG-11) — checked before size/generation
         // so a non-2xx body can never slip through on a matching size.
         await this.discardTemp(tempPath);
