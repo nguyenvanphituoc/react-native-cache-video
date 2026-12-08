@@ -95,3 +95,9 @@ lib/
 # v2: metrics are per-machine shards under the gitignored LOCAL root (.shapeup/metrics/)
 shapeup/metrics/
 shapeup/metrics.jsonl.migrated
+
+# acceptance evidence (screenshots, logs)
+artifacts/
+
+# Kotlin compiler session files
+.kotlin/

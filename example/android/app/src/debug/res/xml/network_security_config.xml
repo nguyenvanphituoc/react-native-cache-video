@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug only: Metro is served over cleartext from the emulator alias or a LAN
+  address, so Debug keeps the permission it had through usesCleartextTraffic.
+  Release never sees this file.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
