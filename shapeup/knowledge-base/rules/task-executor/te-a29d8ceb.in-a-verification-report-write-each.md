@@ -3,7 +3,7 @@ id: te-a29d8ceb
 reader: task-executor
 kind: guide
 when: {"operation":["execute","fix"]}
-status: probation
+status: retired
 targets: round.ge2
 ---
 
