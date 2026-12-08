@@ -15,7 +15,8 @@
     },
     "plugins": [
       "../app.plugin.js",
-      "./plugins/withSceneLifecycle"
+      "./plugins/withSceneLifecycle",
+      "./plugins/withPodDeploymentTarget"
     ]
   }
 }
