@@ -39,6 +39,11 @@ One written contract for both platforms (stack profile LIBRARY-04); where they d
 | method refused natively (Android) | 405 | short plain text |
 | server stopped while waiting | 503 | short plain text |
 
+`code` is any three-digit HTTP status, on both platforms, including ones the native server library has no
+name for (502 and 504 on Android). JavaScript sends its own statuses and passes the origin's through. A number
+that is not three digits is a caller error and never a crash: Android answers 500 `RESPOND_FAILED`; iOS writes a
+status line that the client rejects.
+
 ## Error Cases
 
 | Code | Condition | Status | Handling |
