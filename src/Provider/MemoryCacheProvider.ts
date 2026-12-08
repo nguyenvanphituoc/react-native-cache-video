@@ -32,7 +32,13 @@ export class MemoryCacheProvider<V> implements MemoryCacheInterface<V> {
     // Update access time or frequency based on the policy
     this.cachePolicy.onAccess(this.cache, key);
 
-    this.cachePolicy.onEvict(this.cache, this.delegate, key);
+    // A read adds nothing. On a miss, name no key, or the policy would make
+    // room for an entry that is not coming.
+    this.cachePolicy.onEvict(
+      this.cache,
+      this.delegate,
+      this.cache.has(key) ? key : undefined
+    );
 
     return this.cache.get(key);
   }
