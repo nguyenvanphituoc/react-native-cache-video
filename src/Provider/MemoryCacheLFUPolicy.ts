@@ -54,16 +54,37 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
       : this.referenceBit[key]! + 1;
   }
 
-  onEvict(cache: Map<string, any>, delegate?: MemoryCacheDelegate<any>) {
-    if (cache.size < this.capacity) {
-      return;
-    }
+  // `triggerKey` is the key being read (held) or inserted (not held yet). It is
+  // never evicted.
+  onEvict(
+    cache: Map<string, any>,
+    delegate?: MemoryCacheDelegate<any>,
+    triggerKey?: string
+  ) {
+    // `put` calls this before it inserts, so a new key needs one free slot.
+    const incoming = triggerKey !== undefined && !cache.has(triggerKey) ? 1 : 0;
 
+    while (cache.size + incoming > this.capacity) {
+      const victim = this.findVictim(cache, triggerKey);
+      if (victim === undefined) {
+        return;
+      }
+
+      const value = cache.get(victim);
+      cache.delete(victim);
+      delete this.referenceBit[victim];
+      delegate && delegate.didEvictHandler(victim, value);
+    }
+  }
+
+  private findVictim(
+    cache: Map<string, any>,
+    triggerKey?: string
+  ): string | undefined {
     // Evict the item with the lowest access frequency
     let minFreq = Number.MAX_VALUE;
-    let lfuKey: string | null = null;
+    let lfuKey: string | undefined;
 
-    // Evict the least recently used item (at the end)
     for (const key in this.referenceBit) {
       if (!cache.has(key)) {
         // Only consider keys that actually exist in the cache
@@ -72,31 +93,15 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
       }
 
       const freq = this.referenceBit[key];
-      if (freq && freq < minFreq) {
-        // Consider SECOND_CHANCE_TO_COUNT items if nothing else found
-        if (freq !== SECOND_CHANCE_TO_COUNT || lfuKey === null) {
-          minFreq = freq;
-          lfuKey = key;
-        }
+      // A zero count is a new entry that has not been counted yet
+      if (key !== triggerKey && freq && freq < minFreq) {
+        minFreq = freq;
+        lfuKey = key;
       }
     }
 
-    if (lfuKey) {
-      const value = cache.get(lfuKey);
-      cache.delete(lfuKey);
-      delete this.referenceBit[lfuKey];
-      delegate && delegate.didEvictHandler(lfuKey, value);
-    } else if (cache.size >= this.capacity) {
-      // If we couldn't find anything to evict but still need space,
-      // evict the first item (oldest by insertion order)
-      const firstKey = cache.keys().next().value;
-      if (firstKey) {
-        const value = cache.get(firstKey);
-        cache.delete(firstKey);
-        delete this.referenceBit[firstKey];
-        delegate && delegate.didEvictHandler(firstKey, value);
-      }
-    }
+    // Nothing counted: evict the oldest by access or insertion order
+    return lfuKey ?? Array.from(cache.keys()).find((key) => key !== triggerKey);
   }
   //
   get dataSource(): { [key in string]: number } {
