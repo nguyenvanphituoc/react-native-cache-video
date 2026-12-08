@@ -372,6 +372,15 @@ sequenceDiagram
 
 ## Changelog
 
+### 0.5.3 — patch: offline crash on Android, error responses no longer cached, eviction fixes
+
+- Android no longer crashes on a status such as 502 or 504, for example when launched offline.
+- A non-2xx playlist, segment or video file is never cached; a good cached playlist is served instead.
+- `LFUPolicy` no longer evicts the entry being read or a video still downloading.
+- Pre-caching works in a bare React Native app.
+- **Upgrade note:** rebuild the app (the Android fix is native code). `CacheEntryDiscardReason` has a new
+  value, `ORIGIN_STATUS_REJECTED`, and `LFUPolicy(n)` now keeps `n` entries. See `CHANGELOG.md`.
+
 ### 0.5.2 — patch: loopback-only proxy, refused methods, safe file names
 
 - No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs. The proxy binds to `127.0.0.1` only and no longer

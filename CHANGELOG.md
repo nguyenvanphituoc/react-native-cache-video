@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.3
+
+Patch release. No code change is needed in your app, unless it handles every `CacheEntryDiscardReason` value. Rebuild the app: one fix is in native Android code (see the upgrade note).
 
 ### Fixes
 
+- **Android no longer crashes on a status such as 502 or 504.** The proxy answers 502 when the origin is unreachable and nothing is cached, so launching offline could kill the app. Any three-digit status is now sent as given; anything else gets 500 `RESPOND_FAILED`. iOS already sent such codes.
 - **A playlist error page is no longer cached.** When the origin answered a playlist request with a non-2xx status, the error page was stored as the playlist, replacing a good copy, and could be served with status 200 while offline. The proxy now stores nothing, serves the cached copy if there is one, and otherwise answers with the origin's status.
 - **HLS prefetch ignores error responses too.** A non-2xx playlist, variant playlist or segment is not stored, and an error page is no longer read as a list of segments.
 - **A video error page is no longer cached.** When the origin answered an mp4 or other video file pre-cache with a non-2xx status, the error body was stored as the video, replacing a good copy, and could later be played from cache. It is now discarded, and `RNCV_CACHE_ENTRY_DISCARDED` reports the new reason `ORIGIN_STATUS_REJECTED`.
@@ -14,6 +17,10 @@
 ### Upgrade note
 
 `CacheEntryDiscardReason` has a new value, `ORIGIN_STATUS_REJECTED`. Code that handles every value of this type needs a case for it. Error bodies stored by an earlier version are not removed.
+
+`LFUPolicy(n)` now keeps `n` entries; before, a read could cut it to `n - 1`, so disk use can be a little higher.
+
+The Android crash fix is in native code, so it needs a new app build. An over-the-air JavaScript update does not include it.
 
 ## 0.5.2
 
