@@ -97,6 +97,7 @@ interface CacheLargeFileOutput {
 | `SIZE_MISMATCH` | stat(temp).size ≠ Content-Length after download completes | — (library) | discard temp, no registration, CacheEntryDiscarded |
 | `DOWNLOAD_FAILED` | network error / cancellation mid-download | — (library) | discard temp, record in errorCachingList, CacheEntryDiscarded |
 | `NO_CONTENT_LENGTH` | response has no Content-Length header (chunked) | — (library) | not verifiable → discard temp, no registration (conservative policy) |
+| `ORIGIN_STATUS_REJECTED` | origin answers with a non-2xx status (checked before the size) | — (library) | discard temp, no registration, existing copy untouched, record in errorCachingList, CacheEntryDiscarded |
 
 ## Test Surface
 <!-- DERIVED — regenerate via a retrofit-surface order; do not hand-author rows here.
