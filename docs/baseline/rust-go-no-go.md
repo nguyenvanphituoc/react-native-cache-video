@@ -4,7 +4,7 @@ Question: is one shared Rust core feasible for this library? The spike ran on 20
 branch: a Rust core, started from the library, serves a prepared sample to `example/` on an iOS
 simulator and an Android emulator. No physical phone was used.
 
-The spike code was on top of commit `df438e7`, not committed. The folders named below hold the
+The spike code was measured on top of commit `df438e7`, before it was committed as `154e182`. The folders named below hold the
 observations; they are on the maintainer's machine and are not committed.
 
 | Short name | Folder |
