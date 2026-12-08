@@ -172,7 +172,7 @@ class Server(port: Int, private val onRequest: (ProxyRequest) -> Unit) :
       val bytes = Base64.getDecoder().decode(body)
       val contentType = ContentType(type)
       val response = newFixedLengthResponse(
-        Response.Status.lookup(code),
+        statusFor(code),
         contentType.contentTypeHeader,
         ByteArrayInputStream(bytes),
         bytes.size.toLong()
@@ -200,9 +200,8 @@ class Server(port: Int, private val onRequest: (ProxyRequest) -> Unit) :
       waiter.complete(response)
     } catch (e: Exception) {
       Log.w(TAG, "respond: failed to build a response for $requestId: $e")
-      // Status.lookup(code) returns null for a non-standard code, and the
-      // base64 decode throws on a plain-text body — both used to hang the
-      // request. Always answer.
+      // statusFor throws for a code that is not an HTTP status, and the base64
+      // decode throws on a plain-text body. Always answer.
       waiter.complete(
         newFixedLengthResponse(
           Response.Status.INTERNAL_ERROR,
@@ -210,6 +209,18 @@ class Server(port: Int, private val onRequest: (ProxyRequest) -> Unit) :
           "RESPOND_FAILED"
         )
       )
+    }
+  }
+
+  // NanoHTTPD names only some status codes: lookup() returns null for the others (502 and 504
+  // among them), and a null status throws an Error on the request thread, which kills the app.
+  private fun statusFor(code: Int): Response.IStatus {
+    require(code in 100..999) { "not an HTTP status code: $code" }
+    return Response.Status.lookup(code) ?: object : Response.IStatus {
+      override fun getRequestStatus(): Int = code
+
+      // The status line allows an empty reason phrase.
+      override fun getDescription(): String = code.toString()
     }
   }
 

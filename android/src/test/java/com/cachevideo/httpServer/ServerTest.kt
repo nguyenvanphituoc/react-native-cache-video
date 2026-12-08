@@ -45,6 +45,7 @@ class ServerTest {
       s.getOutputStream().flush()
       val raw = s.getInputStream().readBytes().toString(Charsets.ISO_8859_1)
       val split = raw.indexOf("\r\n\r\n")
+      assertTrue("no HTTP answer to $method $path: \"$raw\"", split >= 0)
       val head = raw.substring(0, split)
       return Reply(head.split(" ")[1].toInt(), head, raw.substring(split + 4))
     }
@@ -92,6 +93,33 @@ class ServerTest {
     assertTrue(r.head, r.head.contains("Content-Range: bytes 0-4/10"))
     assertTrue(r.head, r.head.contains("Content-Length: 5"))
     assertEquals("", r.body)
+  }
+
+  // JavaScript sends 502 when the origin is unreachable and nothing is cached, and passes origin
+  // statuses through. NanoHTTPD has no constant for several of these.
+  @Test
+  fun anyStatusCodeFromJavaScriptReachesTheClient() {
+    listOf(200, 203, 206, 400, 404, 405, 451, 500, 502, 504, 520, 599).forEachIndexed { i, code ->
+      val f = pool.submit<Reply> { send("GET", "/s$code") }
+      awaitRequests(i + 1)
+      server.respond(seen[i].requestId, code, "text/plain", b64("body$code"))
+      val r = f.get(10, TimeUnit.SECONDS)
+      assertEquals(code, r.status)
+      assertEquals("body$code", r.body)
+    }
+  }
+
+  // Not a three-digit number, so there is no status line to write for it.
+  @Test
+  fun aCodeThatIsNotAnHttpStatusIsAnsweredWith500() {
+    listOf(0, -1, 99, 1000).forEachIndexed { i, code ->
+      val f = pool.submit<Reply> { send("GET", "/bad$i") }
+      awaitRequests(i + 1)
+      server.respond(seen[i].requestId, code, "text/plain", b64("x"))
+      val r = f.get(10, TimeUnit.SECONDS)
+      assertEquals("code $code", 500, r.status)
+      assertEquals("RESPOND_FAILED", r.body)
+    }
   }
 
   @Test
