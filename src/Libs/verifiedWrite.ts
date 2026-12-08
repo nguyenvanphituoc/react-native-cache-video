@@ -114,10 +114,13 @@ function finalPathFromTemp(tempPath: string): string {
     : tempPath;
 }
 
+// Download marks `writeTemp` still holds, counted per key and temp path.
+const heldMarks = new Map<string, number>();
+
 /**
  * CacheFileRepository (TASK-006). One instance is safe to share across
  * callers — all state it touches (pin/generation/downloading) lives in
- * pinGenerationGuard's own module-level maps, not on `this`.
+ * module-level maps, not on `this`.
  */
 export class CacheFileRepository {
   private storage: FileSystemManager;
@@ -180,6 +183,8 @@ export class CacheFileRepository {
       const contentLength = contentLengthOf(response?.respInfo?.headers);
       const status = response?.respInfo?.status ?? 200;
       const contentRange = contentRangeOf(response?.respInfo?.headers);
+      const mark = `${key} ${tempPath}`;
+      heldMarks.set(mark, (heldMarks.get(mark) ?? 0) + 1);
       return { tempPath, contentLength, status, contentRange };
     } catch (error) {
       // download failed/cancelled before verifyAndPromote is ever reached —
@@ -245,10 +250,29 @@ export class CacheFileRepository {
       await this.storage.moveFile(tempPath, finalPath);
       return { promoted: true, finalPath };
     } finally {
-      // the download/verify window (started at writeTemp) has settled —
-      // regardless of outcome, `key` is no longer downloading.
-      setDownloading(key, false);
+      // the download/verify window (started at writeTemp) has settled,
+      // whatever the outcome.
+      this.releaseMark(tempPath, key);
     }
+  }
+
+  /**
+   * Method: releaseMark(tempPath, key). Releases the download mark `writeTemp`
+   * took for this temp file. A temp file written some other way (a playlist)
+   * holds none, so a mark another download holds on `key` is left alone.
+   */
+  releaseMark(tempPath: string, key: string): void {
+    const mark = `${key} ${tempPath}`;
+    const held = heldMarks.get(mark);
+    if (!held) {
+      return;
+    }
+    if (held > 1) {
+      heldMarks.set(mark, held - 1);
+    } else {
+      heldMarks.delete(mark);
+    }
+    setDownloading(key, false);
   }
 
   private async discardTemp(tempPath: string): Promise<void> {

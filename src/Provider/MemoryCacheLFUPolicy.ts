@@ -9,6 +9,7 @@ import {
   mergeLargerNumber,
   mergeWithCustomCondition,
 } from '../Utils/util';
+import { bumpGeneration, isEvictable } from '../Libs/pinGenerationGuard';
 /**
  *
 - LRU (Least Recently Used): The least recently used item is evicted. This policy is often used to keep recently accessed items in the cache.
@@ -55,7 +56,8 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
   }
 
   // `triggerKey` is the key being read (held) or inserted (not held yet). It is
-  // never evicted.
+  // never evicted, and neither is a pinned or downloading key. When nothing else
+  // can go, the cache stays over capacity until a later read or insert.
   onEvict(
     cache: Map<string, any>,
     delegate?: MemoryCacheDelegate<any>,
@@ -71,6 +73,8 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
       }
 
       const value = cache.get(victim);
+      // before the unlink, so a write still in flight for it is discarded
+      bumpGeneration(victim);
       cache.delete(victim);
       delete this.referenceBit[victim];
       delegate && delegate.didEvictHandler(victim, value);
@@ -82,6 +86,7 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
     triggerKey?: string
   ): string | undefined {
     // Evict the item with the lowest access frequency
+    const canGo = (key: string) => key !== triggerKey && isEvictable(key);
     let minFreq = Number.MAX_VALUE;
     let lfuKey: string | undefined;
 
@@ -94,14 +99,14 @@ export class LFUPolicy implements MemoryCachePolicyInterface {
 
       const freq = this.referenceBit[key];
       // A zero count is a new entry that has not been counted yet
-      if (key !== triggerKey && freq && freq < minFreq) {
+      if (freq && freq < minFreq && canGo(key)) {
         minFreq = freq;
         lfuKey = key;
       }
     }
 
     // Nothing counted: evict the oldest by access or insertion order
-    return lfuKey ?? Array.from(cache.keys()).find((key) => key !== triggerKey);
+    return lfuKey ?? Array.from(cache.keys()).find(canGo);
   }
   //
   get dataSource(): { [key in string]: number } {

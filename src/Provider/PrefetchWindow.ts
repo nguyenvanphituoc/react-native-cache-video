@@ -50,7 +50,7 @@ import {
   isSuccessStatus,
   OriginStatusRejectedError,
 } from '../Libs/verifiedWrite';
-import { getGeneration } from '../Libs/pinGenerationGuard';
+import { getGeneration, setDownloading } from '../Libs/pinGenerationGuard';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { KEY_PREFIX } from '../Utils/constants';
 import { absoluteURL, isHLSUrl } from '../Utils/util';
@@ -731,6 +731,8 @@ export class PrefetchWindow {
     const key = CacheKeyPolicy.keyFor(url);
     const generation = getGeneration(key);
     this.markPrefetch(url, true);
+    // the owner is marked too, so it is not evicted before it lists the segment
+    setDownloading(ownerKey, true);
     try {
       const { tempPath, contentLength, status } =
         await this.cacheFileRepo.writeTemp(url, key);
@@ -758,6 +760,7 @@ export class PrefetchWindow {
       // segment was in flight) — stop cleanly, never throw past this point.
       return false;
     } finally {
+      setDownloading(ownerKey, false);
       this.markPrefetch(url, false);
     }
   }
