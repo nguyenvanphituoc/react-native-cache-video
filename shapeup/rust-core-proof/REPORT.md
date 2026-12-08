@@ -120,9 +120,13 @@ Also check there that a Debug build of `example/` still reaches Metro.
 
 ## Learning
 
-This run loaded no knowledge-base rules. At the close it filed one build lesson on probation: a verification report
-states a claim only when a stored observation backs it. One older rule (te-e1fd52a1) is due to be retired;
-that change was not applied in this run.
+- The five build orders loaded one rule, `te-e1fd52a1` (on probation, about Android test reports breaking lint).
+- At the close the run filed one new build lesson on probation: a verification report states a claim only when a
+  stored observation backs it.
+- The knowledge-base review says `te-e1fd52a1` should be retired, because a scope again needed a second attempt
+  while the rule was loaded (the cause was a type check error, not the one the rule is about). That change was not
+  applied in this run.
+- The decision log above includes the two entries written at and after Ship Sign-off.
 
 ## Outcome
 
