@@ -9,6 +9,7 @@
 - **A video error page is no longer cached.** When the origin answered an mp4 or other video file pre-cache with a non-2xx status, the error body was stored as the video, replacing a good copy, and could later be played from cache. It is now discarded, and `RNCV_CACHE_ENTRY_DISCARDED` reports the new reason `ORIGIN_STATUS_REJECTED`.
 - **Pre-caching works in a bare React Native app.** `preCacheFor` and `preCacheForList` built addresses with the global `URL`, which in React Native adds a `/` at the end. Videos were requested from the wrong address and not found in the cache afterwards, and `preCacheForList` took a playlist for a video file. Expo apps were not affected.
 - **A full `LFUPolicy` cache no longer deletes what is being read.** Looking up the newest entry of a full cache could evict it and delete its files, so a cached playlist was missing just when it was needed, and registering the same URL again could remove the file just written. The policy now evicts only when the cache would exceed its capacity, and never the entry being read or added.
+- **`LFUPolicy` no longer evicts a video while it is downloading.** A video could be removed while one of its segments was in flight, leaving that segment file on disk until `clearCache()`. The policy now passes over such a video, so the cache can stay above its capacity until a later read or insert. Segments fetched ahead by prefetch and playlists being fetched are protected too, under `LFUSizePolicy` as well.
 
 ### Upgrade note
 

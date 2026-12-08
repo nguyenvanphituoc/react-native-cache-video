@@ -168,7 +168,11 @@ import type {
   SetActiveWindowOpts,
   PrefetchWindowChangedPayload,
 } from './Provider/PrefetchWindow';
-import { bumpGeneration, getGeneration } from './Libs/pinGenerationGuard';
+import {
+  bumpGeneration,
+  getGeneration,
+  setDownloading,
+} from './Libs/pinGenerationGuard';
 // TASK-007/008 (round-ledger D4): CacheFileRepository (TASK-006,
 // pin-generation-guard scope substrate) is now import-ready — the
 // writeTemp/verifyAndPromote seams below are no longer BLOCKED.
@@ -1051,6 +1055,9 @@ export class CacheManager
     // lands after a concurrent evict/remove bumped `key`'s generation is
     // rejected by verifyAndPromote's checkPromote guard (no-resurrection).
     const generation = getGeneration(key);
+    // Marked until this request settles: evicting `key` now would bump its
+    // generation and discard the body being fetched.
+    setDownloading(key, true);
 
     try {
       let fetchResult;
@@ -1149,6 +1156,8 @@ export class CacheManager
           reverseRes.send(500, 'text/plain', 'WRITE_FAILED');
         }
       }
+    } finally {
+      setDownloading(key, false);
     }
   }
 
@@ -1253,7 +1262,13 @@ export class CacheManager
             contentLength = tempResult.contentLength;
             originStatus = tempResult.status;
             originContentRange = tempResult.contentRange;
-            rawBody = await systemStorage.read(tempPath, 'base64');
+            rawBody = await systemStorage
+              .read(tempPath, 'base64')
+              .catch((readError: unknown) => {
+                // verifyAndPromote will not run to release writeTemp's mark
+                this._cacheFileRepo.releaseMark(tempResult.tempPath, ownerKey);
+                throw readError;
+              });
           } catch (fetchError) {
             return reverseRes.send(500, 'text/plain', 'SEGMENT_WRITE_FAILED');
           }
