@@ -1,4 +1,6 @@
 import { DeviceEventEmitter } from 'react-native';
+// not the global URL: React Native's own appends `/` to `href`
+import { URL } from 'react-native-url-polyfill';
 
 import type {
   PreCacheDelegate,
@@ -9,6 +11,7 @@ import { KEY_PREFIX, SIGNAL_NOT_DOWNLOAD_ACTION } from '../Utils/constants';
 import { isHLSUrl, isMediaUrl } from '../Utils/util';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { FileSystemManager, tempCachePathFor } from '../Libs/fileSystem';
+import { isSuccessStatus } from '../Libs/verifiedWrite';
 import { PrefetchWindow } from './PrefetchWindow';
 
 import type { FetchBlobResponse, StatefulPromise } from '../Libs/session';
@@ -50,7 +53,8 @@ export const CACHE_ENTRY_DISCARDED_EVENT = 'RNCV_CACHE_ENTRY_DISCARDED';
 export type CacheEntryDiscardReason =
   | 'SIZE_MISMATCH'
   | 'DOWNLOAD_FAILED'
-  | 'NO_CONTENT_LENGTH';
+  | 'NO_CONTENT_LENGTH'
+  | 'ORIGIN_STATUS_REJECTED';
 
 export class PreCacheProvider implements PreCacheInterface {
   private isRunningThread = false;
@@ -235,8 +239,9 @@ export class PreCacheProvider implements PreCacheInterface {
     return Promise.resolve();
   }
 
-  // Verified write path (issue #5): download to a TEMP path, verify size
-  // against Content-Length, atomically promote temp → final, register LAST.
+  // Verified write path (issue #5): download to a TEMP path, require a 2xx
+  // status, verify size against Content-Length, atomically promote
+  // temp → final, register LAST.
   // Anything unverified is discarded — the final cache path is never touched.
   // Not `private`: TASK-012's PrefetchWindow (this.prefetchWindow above)
   // reuses this SAME method as its media-item ingestor (UC-PrefetchHlsAsset
@@ -268,6 +273,19 @@ export class PreCacheProvider implements PreCacheInterface {
       this.cachingUrl[originURL.href] = httpRequest;
 
       const response = await httpRequest;
+
+      // The download resolves for any status, and an error page's size matches
+      // its own Content-Length, so the status is checked before the size.
+      const status = response?.respInfo?.status ?? 200;
+      if (!isSuccessStatus(status)) {
+        await this.discardTempFile(
+          tempCachePath,
+          originURL.href,
+          'ORIGIN_STATUS_REJECTED'
+        );
+        this.errorCachingList[originURL.href] = finalCachePath;
+        return originURL.href;
+      }
 
       const expectedSize = contentLengthOf(response?.respInfo?.headers);
       if (expectedSize === null) {
