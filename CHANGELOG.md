@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **A video error page is no longer cached.** When the origin answered an mp4 or other video file pre-cache with a non-2xx status, the error body was stored as the video, replacing a good copy, and could later be played from cache. It is now discarded, and `RNCV_CACHE_ENTRY_DISCARDED` reports the new reason `ORIGIN_STATUS_REJECTED`.
+
+### Upgrade note
+
+`CacheEntryDiscardReason` has a new value, `ORIGIN_STATUS_REJECTED`. Code that handles every value of this type needs a case for it. Error bodies stored by an earlier version are not removed.
+
 ## 0.5.2
 
 Patch release. No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs (see the upgrade note).
