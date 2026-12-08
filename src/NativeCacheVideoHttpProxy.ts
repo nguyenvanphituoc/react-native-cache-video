@@ -41,6 +41,14 @@ export interface Spec extends TurboModule {
   // already completed, already cancelled, or never started.
   // See shapeup/android-streamed-downloads/spec/contracts/android-download-transport.contract.md#Method-cancelDownload
   cancelDownload(requestId: string): Promise<void>;
+  // Spike only, not a public API: starts the Rust file server on 127.0.0.1 and
+  // makes one request to `certificateUrl` (https) with the platform certificate
+  // verifier. A failed certificate request resolves, reported in `certificate`;
+  // only a server that cannot start rejects (code RUST_START_FAILED).
+  // See shapeup/rust-core-spike/spec/contracts/rust-core.contract.md
+  rustSpikeStart(
+    certificateUrl: string
+  ): Promise<{ port: number; certificate: string }>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('CacheVideoHttpProxy');

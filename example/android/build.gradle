@@ -19,3 +19,14 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Rust core spike: the library depends on the certificate verifier's Kotlin
+// component, which the app has to be able to resolve as well.
+allprojects {
+    repositories {
+        maven {
+            url = rootDir.toPath().resolve("../../rust/dist/android/maven").toFile()
+            content { includeGroup "rustls" }
+        }
+    }
+}

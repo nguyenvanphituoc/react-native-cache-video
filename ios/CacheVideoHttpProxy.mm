@@ -6,6 +6,18 @@
 #import "GCDWebServerDataRequest.h"
 #import "GCDWebServerPrivate.h"
 
+// Rust core spike. The header comes with the linked framework, so it is absent
+// when the pod was installed without a built core.
+#if __has_include("rncv_spike.h")
+#import "rncv_spike.h"
+#define RNCV_HAS_RUST_CORE 1
+#endif
+
+static void RNCVRejectRustStart(RCTPromiseRejectBlock reject, NSString* reason) {
+    NSLog(@"RNCV_SPIKE RUST_START_FAILED: %@", reason);
+    reject(@"RUST_START_FAILED", reason, nil);
+}
+
 @implementation CacheVideoHttpProxy
 
 @synthesize callableJSModules = _callableJSModules;
@@ -234,6 +246,41 @@ RCT_EXPORT_METHOD(cancelDownload: (NSString *) requestId
                   reject: (RCTPromiseRejectBlock) reject)
 {
     reject(@"NOT_IMPLEMENTED", @"cancelDownload is not implemented on iOS — the Android-only transport fix does not apply here", nil);
+}
+
+// Spike only, not a public API: starts the Rust file server on the sample in the
+// app bundle and makes one HTTPS request with the platform certificate verifier.
+// See shapeup/rust-core-spike/spec/contracts/rust-core.contract.md
+RCT_EXPORT_METHOD(rustSpikeStart: (NSString *) certificateUrl
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    // The certificate request blocks for as long as the network takes.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Its own bundle, so the server reaches the sample and nothing else.
+        NSString* root = [[NSBundle mainBundle] pathForResource:@"RncvSpikeSample" ofType:@"bundle"];
+        NSString* logDir = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+        if (root == nil || logDir == nil) {
+            RNCVRejectRustStart(reject, @"the sample is not in the app bundle");
+            return;
+        }
+
+        int32_t port = rncv_spike_start(root.fileSystemRepresentation, logDir.fileSystemRepresentation);
+        if (port < 0) {
+            RNCVRejectRustStart(reject, [NSString stringWithFormat:@"the Rust server did not start (code %d)", port]);
+            return;
+        }
+
+        char* result = rncv_spike_certificate(certificateUrl.UTF8String);
+        NSString* certificate = @(result);
+        rncv_spike_free(result);
+        NSLog(@"RNCV_SPIKE port=%d certificate=%@", port, certificate);
+        resolve(@{@"port": @(port), @"certificate": certificate});
+    });
+#else
+    RNCVRejectRustStart(reject, @"the Rust core is not linked into this build");
+#endif
 }
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:

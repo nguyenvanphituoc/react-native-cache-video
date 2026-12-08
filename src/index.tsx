@@ -13,3 +13,5 @@ export * from './types/type.d';
 export * from './Utils';
 export * from './Libs';
 export * from './user-defined-guard';
+// spike only: the Rust core start and the example app's playback steps
+export * from './Libs/rustSpike';

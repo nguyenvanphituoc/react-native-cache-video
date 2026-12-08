@@ -34,6 +34,7 @@ android {
   defaultConfig {
     minSdkVersion getExtOrIntegerDefault("minSdkVersion")
     targetSdkVersion getExtOrIntegerDefault("targetSdkVersion")
+    consumerProguardFiles "consumer-rules.pro"
   }
 
   buildFeatures {
@@ -81,6 +82,38 @@ dependencies {
 
   testImplementation "junit:junit:4.13.2"
   testImplementation "org.json:json:20231013"
+}
+
+// Rust core spike: packaged only when `scripts/rust/build.sh android` and
+// `scripts/rust/sample.sh` have run. Without them the library still builds and
+// `rustSpikeStart` rejects with RUST_START_FAILED.
+def rustDist = file("../rust/dist/android")
+if (new File(rustDist, "jniLibs").isDirectory() && new File(rustDist, "maven").isDirectory()) {
+  android.sourceSets.main.jniLibs.srcDir(new File(rustDist, "jniLibs"))
+  // the certificate verifier's Kotlin component; the app needs this repository too
+  repositories {
+    maven {
+      url = new File(rustDist, "maven")
+      content { includeGroup "rustls" }
+    }
+  }
+  dependencies {
+    implementation "rustls:rustls-platform-verifier:0.1.1"
+  }
+}
+
+// One archive, not loose files: the merged assets would otherwise put the
+// sample's .ts segments in the app's build folder, where lint reads them as source.
+def rustSample = file("../rust/.sample")
+if (new File(rustSample, "sample/index.m3u8").isFile()) {
+  def rustAssets = layout.buildDirectory.dir("generated/rncv-spike-assets")
+  def sampleZip = tasks.register("rncvSpikeSample", Zip) {
+    from(rustSample) { include "sample/**" }
+    archiveFileName = "rncv-spike-sample.zip"
+    destinationDirectory = rustAssets
+  }
+  android.sourceSets.main.assets.srcDir(rustAssets)
+  tasks.named("preBuild") { dependsOn(sampleZip) }
 }
 
 react {

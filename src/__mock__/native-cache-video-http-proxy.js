@@ -19,6 +19,13 @@ const defaultDownloadBehavior = () => ({
 
 let downloadBehavior = defaultDownloadBehavior();
 
+const defaultRustSpikeBehavior = () => ({
+  kind: 'resolve',
+  value: { port: 49200, certificate: 'ok HTTP/1.1 200 OK' },
+});
+
+let rustSpikeBehavior = defaultRustSpikeBehavior();
+
 // requestId -> the Promise executor's `reject`, for in-flight downloadToFile
 // calls only (removed once settled, either way).
 const pendingDownloads = new Map();
@@ -189,6 +196,25 @@ const NativeCacheVideoHttpProxyMock = {
     return Promise.resolve();
   }),
 
+  // Spike only. A failed certificate request is a RESOLUTION
+  // (`certificate: 'failed: …'`); only a server that cannot start rejects.
+  rustSpikeStart: jest.fn((certificateUrl) => {
+    if (
+      typeof certificateUrl !== 'string' ||
+      !certificateUrl.startsWith('https://')
+    ) {
+      NativeCacheVideoHttpProxyMock.__contractViolations.push(
+        `certificateUrl is ${String(certificateUrl)}, expected https://`
+      );
+    }
+    if (rustSpikeBehavior.kind === 'reject') {
+      const rejection = Promise.reject(rustSpikeBehavior.error);
+      rejection.catch(() => {});
+      return rejection;
+    }
+    return Promise.resolve(rustSpikeBehavior.value);
+  }),
+
   // --- test knobs -----------------------------------------------------------
   __setStartResult(value) {
     startBehavior = { kind: 'resolve', value };
@@ -205,7 +231,15 @@ const NativeCacheVideoHttpProxyMock = {
   __setDownloadError(error) {
     downloadBehavior = { kind: 'reject', error };
   },
+  __setRustSpikeResult(value) {
+    rustSpikeBehavior = { kind: 'resolve', value };
+  },
+  __setRustSpikeRejection(error) {
+    rustSpikeBehavior = { kind: 'reject', error };
+  },
   __reset() {
+    rustSpikeBehavior = defaultRustSpikeBehavior();
+    NativeCacheVideoHttpProxyMock.rustSpikeStart.mockClear();
     startBehavior = defaultStartBehavior();
     downloadBehavior = defaultDownloadBehavior();
     pendingDownloads.clear();

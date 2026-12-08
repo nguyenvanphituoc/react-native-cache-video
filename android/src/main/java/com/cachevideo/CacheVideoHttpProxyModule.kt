@@ -157,6 +157,11 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     promise.resolve(null)
   }
 
+  // Spike only, not a public API: see RustSpike.
+  override fun rustSpikeStart(certificateUrl: String, promise: Promise) {
+    RustSpike.start(reactContext.applicationContext, certificateUrl, promise)
+  }
+
   private fun applyHeaders(builder: Request.Builder, headersJson: String, requestId: String) {
     if (headersJson.isBlank() || headersJson == "{}") {
       return

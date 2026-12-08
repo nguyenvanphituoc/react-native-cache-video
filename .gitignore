@@ -101,3 +101,8 @@ artifacts/
 
 # Kotlin compiler session files
 .kotlin/
+
+# Rust core spike: compiler output, built libraries and frameworks, generated sample
+rust/target/
+rust/dist/
+rust/.sample/

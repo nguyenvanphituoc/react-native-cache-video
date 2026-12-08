@@ -1,5 +1,12 @@
 
 {
   "extends": "./tsconfig",
-  "exclude": ["example", "example-expo", "plugin"]
+  "exclude": [
+    "example",
+    "example-expo",
+    "plugin",
+    "rust/target",
+    "rust/dist",
+    "android/build"
+  ]
 }

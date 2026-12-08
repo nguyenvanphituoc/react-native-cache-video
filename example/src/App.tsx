@@ -8,6 +8,7 @@ import {
 } from 'react-native-cache-video';
 // import ListVideo from './components/VideoList';
 import ReadinessIndicator from './components/ReadinessIndicator';
+import RustSpike from './components/RustSpike';
 import SingleVideo from './components/SingleVideo';
 import StopCheck from './components/StopCheck';
 import TimingCheck from './components/TimingCheck';
@@ -45,6 +46,7 @@ export default function App() {
             prefix="late mount"
           />
         )}
+        <RustSpike />
         <StopCheck />
         <TimingCheck uri="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" />
         {/* TEMP (validation probe): SingleVideo isolates proxy playback from the

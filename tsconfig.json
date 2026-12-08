@@ -26,5 +26,13 @@
     "target": "esnext",
     "verbatimModuleSyntax": true
   },
-  "exclude": ["plugin/build", "example-expo"]
+  "exclude": [
+    "plugin/build",
+    "example-expo",
+    "rust/target",
+    "rust/dist",
+    "android/build",
+    "example/ios/build",
+    "example/android/app/build"
+  ]
 }

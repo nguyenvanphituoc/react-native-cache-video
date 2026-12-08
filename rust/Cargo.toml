@@ -1,0 +1,26 @@
+[package]
+name = "rncv_spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+# A plain library for the tests. scripts/rust/build.sh asks for the static or
+# shared form: listing those here beside this one switches link-time
+# optimisation off and leaves bitcode that Apple's tools cannot read.
+crate-type = ["lib"]
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# 0.6 carries the Android Kotlin component inside its crate; 0.7 does not.
+rustls-platform-verifier = "0.6"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
