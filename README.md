@@ -264,10 +264,24 @@ Stripped by default: `Expires`, `Signature`, `Key-Pair-Id`, `Policy`, `token`, a
 `X-Amz-*` parameter (prefix match, case-insensitive). Every other query parameter is part of
 the identity, so two URLs differing in a real parameter stay distinct entries.
 
-> **This is not configurable yet.** The internal policy accepts `denylistParams` and a
-> `urlKeyExtractor` escape hatch, but no call site passes them and the module is not exported
-> from the package — see [Known limitations](#known-limitations). Earlier changelog drafts
-> named `queryAllowlist` / `stripQuery` options; those never existed.
+To change this, set a module-wide policy once, before the first video is cached:
+
+```ts
+import {
+  DEFAULT_DENYLIST_PARAMS,
+  setDefaultCacheKeyPolicy,
+} from 'react-native-cache-video';
+
+setDefaultCacheKeyPolicy({
+  denylistParams: [...DEFAULT_DENYLIST_PARAMS, 'session'],
+});
+```
+
+- `denylistParams` replaces the default list, so include the defaults you want to keep. `X-Amz-*`
+  is always stripped.
+- `urlKeyExtractor: (url) => string` replaces the whole derivation. It must return a non-empty
+  string for every URL the proxy serves, HLS segments included, or that request gets `400`. URLs
+  that get the same string share one cache entry.
 
 ## Master playlists
 
@@ -299,20 +313,17 @@ path. That regressed, and this release restores it:
 | Cached at the range-suffixed path (next identical range is a disk hit) | ✅ |
 | Origin's status code passed through (`206` instead of a hard-coded `200`) | ✅ |
 | `Content-Range` returned to the player | ✅ |
-| A **cache hit** on a ranged request answers `200`, not `206` | ⚠️ see below |
+| A **cache hit** on a ranged request answers `206` with `Content-Range` | ✅ see below |
 
 Returning `Content-Range` required a native change: `respond` previously took
 `(requestId, code, type, body)` with no header channel on either platform, so no response header
 could be returned from JS at all. It now takes an optional fifth `headersJson` argument, which
 both platforms parse defensively — a malformed payload costs the headers, never the response.
 
-> **Known gap — ranged cache hits.** The *first* ranged request is a correct `206` with
-> `Content-Range`. A second identical ranged request is served from disk as a **`200`**, because
-> the range-suffixed file stores only the range's bytes and the resource's *total* size is not
-> persisted, so a truthful `Content-Range: bytes x-y/TOTAL` cannot be reconstructed. Rather than
-> invent a total, the cache-hit path omits the header. Players that re-request an identical range
-> and require a `206` may re-seek. Persisting the total length in the segment record is the fix,
-> and is not in this release.
+> **When a ranged hit answers `200`.** The total size seen on the first fetch is saved in the cache
+> registry, which is written to disk when the server stops (for example when the app goes to the
+> background) or the memory cache is disabled. A segment with no saved total, such as one cached just
+> before the app was killed, is served as `200` without `Content-Range`.
 
 ## Flow Diagram
 
@@ -471,27 +482,10 @@ The bundled `example/` was bumped from RN 0.76.9 → **0.81.6** so it compiles a
 
 ## Known limitations
 
-- **Android downloads are buffered in memory, not streamed to disk.** `react-native-blob-util`
-  0.24.10's stream-to-file path truncates every download to exactly 8192 bytes on Android (one Okio
-  segment), so nothing larger than 8 KB could ever be cached — no HLS segment, no playback. This
-  library works around it by taking the response in memory on Android and writing the file itself.
-  The cost is peak memory proportional to the file being fetched, which is fine for HLS segments
-  but worth knowing before pre-caching very large MP4s on Android. iOS still streams to disk.
-  Upstream cause: `ReactNativeBlobUtilFileResp.ProgressReportingSource.read()` writes each chunk to
-  the destination file but never into the Okio `sink`, so the drain loop in
-  `ReactNativeBlobUtilReq.done()` sees an empty buffer, treats it as EOF after the first read, and
-  `isDownloadComplete()` then fails with "Download interrupted."
-
 Current, verified against the code — not a wish list:
 
-- **A ranged cache hit answers `200`, not `206`** — the total resource length is not persisted, so
-  `Content-Range` cannot be reconstructed for a disk hit. See [Byte-range status](#byte-range-status).
-- **Cache-key policy is not configurable.** `denylistParams` / `urlKeyExtractor` exist internally
-  but no call site passes them, and `Utils/cacheKeyPolicy` is not re-exported from the package
-  entry point. The defaults above are what you get.
-- **`RNCV_CACHE_STATUS` is not exported.** The constant `CACHE_STATUS_EVENT` is declared in
-  `ProxyCacheManager` but omitted from the package's named export list, so subscribing means
-  hardcoding the `'RNCV_CACHE_STATUS'` string.
+- **A ranged cache hit answers `200` when the total size was not saved.** See
+  [Byte-range status](#byte-range-status).
 - **Sliding-window prefetch has not been run on a physical device.** The 2026-07-26 iOS smoke
   symptom (playlists warming, first N segments never landing) *was* root-caused and fixed — see
   [Master playlists](#master-playlists) — and verified end-to-end against a live CDN, but not yet
