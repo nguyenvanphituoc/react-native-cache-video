@@ -174,6 +174,7 @@ import { bumpGeneration, getGeneration } from './Libs/pinGenerationGuard';
 // writeTemp/verifyAndPromote seams below are no longer BLOCKED.
 import {
   CacheFileRepository,
+  isSuccessStatus,
   OriginStatusRejectedError,
 } from './Libs/verifiedWrite';
 
@@ -251,7 +252,7 @@ export class CacheManager
   // TASK-008: which HLS asset owns the NEXT segment request. This library
   // proxies one active track at a time (see FileSystemManager's own "support
   // only one track" note) — segment requests always follow the playlist
-  // request for the stream currently playing, so "most recently requested
+  // request for the stream currently playing, so "most recently served
   // playlist" is the owner a bare segment URL (no owner hint in the request
   // itself — see proxy-request-gateway.contract's handleSegmentRequest
   // Request table) resolves against.
@@ -963,7 +964,8 @@ export class CacheManager
   }
 
   // R9 offline fallback: serves the last verified playlist body for `key`
-  // when the origin is unreachable; otherwise 502 ORIGIN_UNREACHABLE_NO_CACHE.
+  // when the origin gave no usable playlist; otherwise `originStatus` when the
+  // origin answered with a non-2xx one, else 502 ORIGIN_UNREACHABLE_NO_CACHE.
   // Always terminates the request (R10) — this is itself one of the
   // always-respond branches, never throws past this point.
   //
@@ -982,7 +984,8 @@ export class CacheManager
   private async respondWithCachedPlaylistOrError(
     key: string,
     forUrl: string,
-    reverseRes: ResponseInterface
+    reverseRes: ResponseInterface,
+    originStatus?: number
   ): Promise<void> {
     const entry = this._memoryCache?.get(key);
 
@@ -994,6 +997,7 @@ export class CacheManager
         const rawBase64 = Buffer.from(rawText, 'utf8').toString('base64');
         const port = this.runningPort!;
         const cachedBody = reverseProxyPlaylist(rawBase64, forUrl, port);
+        this._lastHlsOwnerKey = key;
         this.emitCacheStatus(key, 'STALE-FALLBACK');
         reverseRes.sendRaw(200, HLS_CONTENT_TYPE, cachedBody);
         return;
@@ -1001,6 +1005,10 @@ export class CacheManager
     }
 
     this.emitCacheStatus(key, 'MISS');
+    if (originStatus !== undefined) {
+      reverseRes.send(originStatus, 'text/plain', 'ORIGIN_ERROR');
+      return;
+    }
     reverseRes.send(502, 'text/plain', 'ORIGIN_UNREACHABLE_NO_CACHE');
   }
 
@@ -1039,7 +1047,6 @@ export class CacheManager
     reverseRes: ResponseInterface
   ) {
     const key = CacheKeyPolicy.keyFor(forUrl);
-    this._lastHlsOwnerKey = key;
     // TASK-005: generation captured BEFORE the fetch starts — a promote that
     // lands after a concurrent evict/remove bumped `key`'s generation is
     // rejected by verifyAndPromote's checkPromote guard (no-resurrection).
@@ -1064,6 +1071,19 @@ export class CacheManager
           key,
           forUrl,
           reverseRes
+        );
+      }
+
+      // dataTask resolves for any HTTP status. A non-2xx body is an error
+      // page, not a playlist: it is never written, so a good cached copy
+      // stays as it was (UC-OriginErrorRejection INV-01).
+      const originStatus = response.respInfo?.status ?? 200;
+      if (!isSuccessStatus(originStatus)) {
+        return await this.respondWithCachedPlaylistOrError(
+          key,
+          forUrl,
+          reverseRes,
+          originStatus
         );
       }
 
@@ -1108,11 +1128,12 @@ export class CacheManager
         );
       }
 
+      this._lastHlsOwnerKey = key;
       this.registerHlsOwner(key, finalPath, contentLength);
       this.emitCacheStatus(key, 'MISS');
 
       return reverseRes.sendRaw(
-        response.respInfo?.status ?? 200,
+        originStatus,
         contentTypeOf(response.respInfo?.headers, HLS_CONTENT_TYPE),
         playlistStr
       );

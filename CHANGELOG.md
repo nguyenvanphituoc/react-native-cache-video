@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **A playlist error page is no longer cached.** When the origin answered a playlist request with a non-2xx status, the error page was stored as the playlist, replacing a good copy, and could be served with status 200 while offline. The proxy now stores nothing, serves the cached copy if there is one, and otherwise answers with the origin's status.
+- **HLS prefetch ignores error responses too.** A non-2xx playlist, variant playlist or segment is not stored, and an error page is no longer read as a list of segments.
+
 ## 0.5.2
 
 Patch release. No code change is needed in your app, unless a custom `urlKeyExtractor` fails for some URLs (see the upgrade note).

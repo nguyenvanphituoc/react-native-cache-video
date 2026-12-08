@@ -45,7 +45,11 @@ import {
   FileSystemManager,
   tempCachePathFor,
 } from '../Libs/fileSystem';
-import { CacheFileRepository } from '../Libs/verifiedWrite';
+import {
+  CacheFileRepository,
+  isSuccessStatus,
+  OriginStatusRejectedError,
+} from '../Libs/verifiedWrite';
 import { getGeneration } from '../Libs/pinGenerationGuard';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { KEY_PREFIX } from '../Utils/constants';
@@ -586,6 +590,12 @@ export class PrefetchWindow {
       this.markPrefetch(playlistUrl, false);
     }
 
+    // An error page must be neither cached nor read as a list of segments.
+    const status = response?.respInfo?.status ?? 200;
+    if (!isSuccessStatus(status)) {
+      throw new OriginStatusRejectedError(status);
+    }
+
     const Buffer = require('buffer').Buffer;
     const text = Buffer.from(response?.data ?? '', 'base64').toString('utf8');
 
@@ -722,15 +732,14 @@ export class PrefetchWindow {
     const generation = getGeneration(key);
     this.markPrefetch(url, true);
     try {
-      const { tempPath, contentLength } = await this.cacheFileRepo.writeTemp(
-        url,
-        key
-      );
+      const { tempPath, contentLength, status } =
+        await this.cacheFileRepo.writeTemp(url, key);
       const promoteResult = await this.cacheFileRepo.verifyAndPromote(
         tempPath,
         contentLength,
         key,
-        generation
+        generation,
+        status
       );
       const promoted = promoteResult.promoted ? promoteResult.finalPath : null;
       // TASK-006 (BUG-10 fix): register under the owner ONLY after a
@@ -800,15 +809,14 @@ export class PrefetchWindow {
     const generation = getGeneration(key);
     this.markPrefetch(url, true);
     try {
-      const { tempPath, contentLength } = await this.cacheFileRepo.writeTemp(
-        url,
-        key
-      );
+      const { tempPath, contentLength, status } =
+        await this.cacheFileRepo.writeTemp(url, key);
       await this.cacheFileRepo.verifyAndPromote(
         tempPath,
         contentLength,
         key,
-        generation
+        generation,
+        status
       );
       return url;
     } finally {
