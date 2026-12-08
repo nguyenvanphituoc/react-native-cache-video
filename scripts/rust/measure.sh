@@ -10,7 +10,8 @@
 #   RNCV_BASELINE_DIR  artifacts/size-baseline  built before any spike code
 #   RNCV_SPIKE_DIR     artifacts/size-rust      built with the Rust core
 # Each holds app-release.apk (four ABIs) and ios-binary-stripped (iphoneos).
-# The output is also kept in artifacts/acceptance/<run id>-rust-measure/.
+# The output is also kept in artifacts/acceptance/<run id>-rust-measure/, with
+# environment.txt: what rustfmt and clippy say, and this machine's simulators.
 #
 # Exit 0: the table was made, also when a size or an alignment fails.
 # Exit not 0: what is missing is named: the baseline (BASELINE_MISSING), a build,
@@ -195,6 +196,48 @@ measure() {
   return "$bad"
 }
 
+# A record for the report: nothing here changes the table or the exit status.
+environment() (
+  echo "== simulators =="
+  xcrun simctl list devices available 2>&1 || true
+  command -v cargo >/dev/null 2>&1 || { echo "cargo: not installed"; exit 0; }
+  android_env
+  cd "$RUST_DIR"
+  rustc --version
+
+  echo "== rustfmt: cargo fmt --check, files that differ =="
+  if ! cargo fmt --version 2>/dev/null; then
+    echo "not installed"
+  elif files="$(cargo fmt --check -- -l 2>&1)"; then
+    echo "pass"
+  else
+    echo "FAIL"
+    sed "s|$RUST_REPO_ROOT/||" <<<"$files" | sort -u
+  fi
+
+  echo "== clippy: cargo clippy -D warnings =="
+  if ! cargo clippy --version 2>/dev/null; then
+    echo "not installed"
+    exit 0
+  fi
+  # check <name> <cargo arguments...>
+  check() {
+    local name="$1"
+    shift
+    if cargo clippy --locked "$@" -- -D warnings >"$WORK/clippy.log" 2>&1; then
+      echo "$name: pass"
+    else
+      echo "$name: FAIL"
+      grep -m5 '^error' "$WORK/clippy.log" || true
+    fi
+  }
+  check "this machine, library and tests" --all-targets
+  for target in aarch64-linux-android armv7-linux-androideabi i686-linux-android \
+    x86_64-linux-android aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+    check "$target, library only" --lib --target "$target"
+  done
+)
+
 case "${1:-}" in
   "" | --build) ;;
   *) die "usage: measure.sh [--build]" ;;
@@ -213,6 +256,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$EVIDENCE"
 status=0
 measure >"$EVIDENCE/measure.txt" || status=$?
+environment >"$EVIDENCE/environment.txt"
 cat "$EVIDENCE/measure.txt"
 echo "evidence in ${EVIDENCE#"$RUST_REPO_ROOT"/}"
 exit "$status"

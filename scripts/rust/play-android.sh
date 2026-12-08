@@ -101,7 +101,9 @@ launch() {
     die launch APP_NOT_ALIVE "install failed (see install.log)"
   "${adb[@]}" logcat -c
   START=$SECONDS
-  "${adb[@]}" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  # no system keys: monkey refuses to run on an emulator without hardware keys
+  "${adb[@]}" shell monkey -p "$package" -c android.intent.category.LAUNCHER \
+    --pct-syskeys 0 1 >/dev/null 2>&1
   sleep 3
   pid=$("${adb[@]}" shell pidof "$package" | tr -d '\r')
   [ -n "$pid" ] || die launch APP_NOT_ALIVE "the app has no process after launch"
