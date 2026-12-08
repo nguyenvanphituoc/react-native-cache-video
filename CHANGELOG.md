@@ -5,6 +5,7 @@
 ### Fixes
 
 - **A video error page is no longer cached.** When the origin answered an mp4 or other video file pre-cache with a non-2xx status, the error body was stored as the video, replacing a good copy, and could later be played from cache. It is now discarded, and `RNCV_CACHE_ENTRY_DISCARDED` reports the new reason `ORIGIN_STATUS_REJECTED`.
+- **Pre-caching works in a bare React Native app.** `preCacheFor` and `preCacheForList` built addresses with the global `URL`, which in React Native adds a `/` at the end. Videos were requested from the wrong address and not found in the cache afterwards, and `preCacheForList` took a playlist for a video file. Expo apps were not affected.
 
 ### Upgrade note
 
