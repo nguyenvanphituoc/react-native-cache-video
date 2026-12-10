@@ -88,15 +88,38 @@ Rejected: release first as opt-in and protect later (ships the known gap to new 
 | R8 | Private origins refused | A4 | ✅ |
 | R9 | Limits | A4 | ✅ |
 
-## Decisions the maintainer owes before betting
+## Decisions before betting
 
-| ID | Question | Proposal |
+Answered by the maintainer on 2026-12-10 by taking the proposals:
+
+| ID | Question | Decision |
 |----|----------|----------|
-| D1 | Add the secret? The programme lists it as undecided. | Yes: it is the one gap the Security section names. |
+| D1 | Add the secret? | Yes: it is the one gap the Security section names. |
 | D2 | Does Rust playback become the default in this release? | No: stay opt-in until it has run in real apps. |
-| D3 | Who runs the security test? | Needed before betting. |
 | D4 | Which numbers are good enough? | At least no worse than the current proxy on each of the five. |
-| D5 | Which phones, and when are they available? | One iPhone and one mid-range Android. Without them this pitch cannot finish. |
+| D5 | Which phones? | One iPhone and one mid-range Android. |
+
+Still open, and needed before betting:
+
+| ID | Question | Why it blocks |
+|----|----------|---------------|
+| D3 | Who runs the security test? | R4 asks for someone other than the author. |
+| D5 | When are the two phones available? | Without them this pitch cannot finish. |
+
+## Carried from pitch 2
+
+Found while `rust-playback` was built (`shapeup/rust-playback/REPORT.md`). Not yet written into the
+requirements or parts above.
+
+- On Android a certificate that names no OCSP responder and was revoked by CRL is accepted: accept or
+  reject this before the core is merged or released.
+- By reading, not run: the JavaScript proxy can keep the answer to a `bytes=a-` request under the whole
+  file's name, and the core would then serve that part as the whole file.
+- On iOS `rustStart()` called with no argument ends the app.
+- A React Native CLI app must declare the certificate verifier's Maven repository itself, which R1 has to
+  remove or document.
+- Size: the largest addition is 2440245 of 3145728 bytes (Android x86_64), before the secret and limits.
+- R8 refuses loopback origins, which includes the local test origin: the checks need an allowance.
 
 ## Unknowns → Spike Needed?
 
