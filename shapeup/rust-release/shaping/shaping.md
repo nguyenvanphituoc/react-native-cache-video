@@ -1,0 +1,103 @@
+---
+shaping: true
+feature: "[[rust-release]]"
+status: draft
+appetite: ~4 weeks (proposed)
+---
+
+# Rust release (Rust programme, pitch 3) — Shaping
+
+> Sources: programme table in `shapeup/rust-proxy-foundation/shaping/shaping.md`; the `rust-playback`
+> pitch (branch `feat/rust-playback`), which gives this pitch REQ-023, REQ-024, REQ-030, REQ-036,
+> REQ-046 to REQ-049 and REQ-051 of a feature breakdown kept outside the repository (text not seen here);
+> `docs/baseline/rust-go-no-go.md`; `docs/baseline/rust-proxy-foundation-baseline.md`; the Security
+> section of `README.md`; `.github/workflows/publish.yml`.
+> Drafted 2026-12-10. Appetite, requirements and shape are proposals: the maintainer has not confirmed them.
+
+## Entry condition
+
+`rust-playback` is built and its checks pass. It stays on an integration branch, as an option that is
+off by default, with the JavaScript proxy unchanged; this pitch merges it.
+
+## Problem Frame
+
+The new proxy reaches no user: it is not in the published package, and nothing has run on a real
+phone. Another app on the same device that finds the port can still fetch addresses through the app
+or read a cached video. Nobody has measured whether the new proxy is better than the old one.
+
+## Appetite
+
+~4 weeks, with phones and a tester available from the first day. Rough split: 1 week packaging,
+1 week protection and publishing, 1 week phones and security test, 1 week fixes and release.
+
+## Requirements
+
+- R0: Another app on the same device cannot use the proxy to fetch an address or read a cached video.
+- R1: A consumer installs the package and builds with no Rust toolchain, in a React Native CLI app and an Expo app, on iOS and Android.
+- R2: Release builds of both host apps play from the core on both platforms, with Android code minification on, on the oldest supported and the newest system.
+- R3: Playback, seeking and refusal of a bad certificate are observed on a real iPhone and a mid-range Android phone.
+- R4: A security test by someone other than the author is recorded, each finding fixed or accepted in writing.
+- R5: A comparison with the current JavaScript proxy is recorded on both phones: time to first byte, JavaScript memory while scrolling, peak memory on 1080p HLS, cache hit rate, start time.
+- R6: The published binaries are built by continuous integration from the release tag.
+- R7: The version number and release notes state every behaviour change, and the Security section matches what ships.
+- R8: A request for a private or loopback origin is refused.
+- R9: The core limits response size, open connections and waiting time.
+
+## Rabbit Holes
+
+- RH1: Publishing runs on a Linux runner today; the iOS framework needs a macOS runner, and npm accepts the publish only from the workflow file it already trusts.
+- RH2: Package size. Binaries for every processor type are in one package; record the download size before releasing.
+- RH3: The secret changes the proxy address on every start. Apps that stored an old address must re-resolve, as they already do after a restart. The cache key must not include the secret.
+- RH4: Expo prebuild may not resolve the certificate verifier's Android component (noted in the spike, never built).
+- RH5: Security work growing into content protection. This is a cache, not DRM.
+- RH6: A tuning cycle opened by the comparison — record the numbers; tuning is a new pitch unless a number is worse than today.
+
+## No-goes
+
+- Encrypting cached files.
+- The cache index in Rust (pitch 4).
+- New features: MP4 through the proxy, prefetch in the core, a native network client (pitch 5).
+- Replacing the TurboModule with a binding generator.
+
+## Selected Shape — Protect, package, prove on phones, then publish
+
+Rationale: the secret and the packaging change what is tested, so both come before the security test.
+Rejected: release first as opt-in and protect later (ships the known gap to new code).
+
+### Parts
+
+- A1 Secret per start — the proxy address carries a secret made at each start; a request without it is refused.
+- A2 Packaging — prebuilt iOS framework and Android libraries inside the package, wired through the podspec, Gradle and the Expo plugin.
+- A3 Release pipeline — continuous integration builds the binaries from the tag and publishes.
+- A4 Limits and default — refuse private and loopback origins, apply the limits, and settle whether Rust playback becomes the default. The JavaScript proxy stays.
+- A5 Acceptance — release matrix, phone runs, security test, comparison.
+- A6 Release — version, changelog, README.
+
+## Fit Check
+
+| R# | Requirement | Covered by | Status |
+|----|-------------|------------|--------|
+| R0 | Other apps cannot use the proxy | A1 | ✅ |
+| R1 | No Rust toolchain for consumers | A2 | ✅ |
+| R2 | Release matrix | A5 | ✅ |
+| R3 | Real phones | A5 | ⚠️ no phone available so far |
+| R4 | Security test | A5 | ⚠️ no tester named, no test plan |
+| R5 | Comparison | A5 | ⚠️ the 0.5.1 and 0.5.2 baseline cells all read "not measured" |
+| R6 | Built from the tag | A3 | ✅ |
+| R7 | Honest version and notes | A6 | ✅ |
+| R8 | Private origins refused | A4 | ✅ |
+| R9 | Limits | A4 | ✅ |
+
+## Decisions the maintainer owes before betting
+
+| ID | Question | Proposal |
+|----|----------|----------|
+| D1 | Add the secret? The programme lists it as undecided. | Yes: it is the one gap the Security section names. |
+| D2 | Does Rust playback become the default in this release? | No: stay opt-in until it has run in real apps. |
+| D3 | Who runs the security test? | Needed before betting. |
+| D4 | Which numbers are good enough? | At least no worse than the current proxy on each of the five. |
+| D5 | Which phones, and when are they available? | One iPhone and one mid-range Android. Without them this pitch cannot finish. |
+
+## Unknowns → Spike Needed?
+
+None. The open items are decisions and equipment.
