@@ -101,3 +101,10 @@ artifacts/
 
 # Kotlin compiler session files
 .kotlin/
+
+# Rust core: compiler output and built libraries
+rust/target/
+rust/dist/
+
+# generated test videos and certificate of the local test origin
+scripts/origin/.fixtures/

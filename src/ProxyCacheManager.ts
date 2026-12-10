@@ -163,6 +163,16 @@ import * as CacheKeyPolicy from './Utils/cacheKeyPolicy';
 
 import { MemoryCacheProvider } from './Provider/MemoryCacheProvider';
 import { BridgeServer } from './Libs/httpProxy';
+import {
+  cacheKeyOfFile,
+  cancelInRustCore,
+  pollRustCore,
+  rustCoreCanServe,
+  saveRustCoreTotals,
+  startRustCore,
+  stopRustCore,
+  type RustCoreReport,
+} from './Libs/rustCore';
 import { PreCacheProvider } from './Provider/PreCacheProvider';
 import type {
   SetActiveWindowOpts,
@@ -206,6 +216,9 @@ export const REGISTRY_UPGRADED_EVENT = 'RNCV_REGISTRY_UPGRADED';
 // "test/diagnostics only", never player-consumed).
 export const CACHE_STATUS_EVENT = 'RNCV_CACHE_STATUS';
 export type CacheStatus = 'HIT' | 'MISS' | 'STALE-FALLBACK';
+
+// How often the Rust core is asked what it wrote.
+const RUST_POLL_MS = 500;
 
 /**
  * True only for a well-formed absolute http(s) URL — what every transport in
@@ -276,6 +289,18 @@ export class CacheManager
   // marker (the default manager keeps working for consumers that rely on it),
   // so reverseProxyURL can name PROVIDER_MISSING as the fallback cause.
   isDefaultContext = false;
+  // The provider's option: the Rust core downloads, saves and serves HLS.
+  // Read at each enableBridgeServer.
+  rustPlayback = false;
+  // Which server the last enable chose, so that disable stops that one.
+  private _usingRustCore = false;
+  private _rustPollTimer?: ReturnType<typeof setTimeout>;
+  // Orders polls and removals: what a poll sent before a removal brings back
+  // about that video is out of date. `''` stands for every video.
+  private _rustSequence = 0;
+  private _rustRemovedAt = new Map<string, number>();
+  // Keys marked as downloading because the core is fetching for them.
+  private _rustBusy = new Set<string>();
   //
   constructor(
     serverName: string,
@@ -479,6 +504,10 @@ export class CacheManager
   }
 
   async clearCache(): Promise<void> {
+    // Sent first: the core stops writing before anything is deleted.
+    const cancelled = this._usingRustCore
+      ? this.cancelRustWrites('', true)
+      : undefined;
     // TASK-010 (UC-RemoveCacheAsset step 2): bump every registered key's
     // generation and cancel every in-flight download BEFORE the existing
     // full-directory wipe — repeats step 1's bumpGeneration+cancel for every
@@ -490,6 +519,10 @@ export class CacheManager
 
     // Clear memory cache and policy
     this.clearMemoryCache();
+
+    if (cancelled) {
+      await cancelled;
+    }
 
     // Clear all files from cache directory
     const cacheDir = this._storage.getBucketFolder(FileBucket.cache);
@@ -515,7 +548,18 @@ export class CacheManager
     bumpGeneration(key);
     this._sessionTask?.cancelTask(url);
 
+    // The core stops writing this video before any of its files is deleted.
+    const named = this._usingRustCore
+      ? await this.cancelRustWrites(
+          this.fileNameOf(
+            CacheKeyPolicy.filePathFor(url, this.cacheFolder, KEY_PREFIX)
+          ),
+          true
+        )
+      : [];
+
     if (!this._memoryCache) {
+      await this.deleteRustFiles(named);
       return;
     }
 
@@ -536,6 +580,10 @@ export class CacheManager
       } catch (error) {
         // Still succeeded in cleaning cache/policy even if file deletion failed
       }
+    }
+
+    if (named.length) {
+      await this.deleteRustFiles(named);
     }
   }
 
@@ -563,6 +611,14 @@ export class CacheManager
     }
 
     if (entry.kind === 'hls') {
+      // The core stops writing it first, and names what the index may not
+      // list yet.
+      const named = this._usingRustCore
+        ? await this.cancelRustWrites(
+            this.fileNameOf(entry.playlistPath),
+            false
+          )
+        : [];
       await Promise.all([
         this._storage.unlinkFile(entry.playlistPath),
         ...entry.segmentPaths.map((segmentPath) =>
@@ -578,6 +634,9 @@ export class CacheManager
       entry.segmentPaths.forEach((segmentPath) => {
         this._segmentTotalLengths.delete(segmentPath);
       });
+      if (named.length) {
+        await this.unlinkIfThere(named.map((name) => this.cacheFolder + name));
+      }
     } else {
       await this._storage.unlinkFile(entry.path);
     }
@@ -754,16 +813,30 @@ export class CacheManager
     const cycle = ++this._enableCycle;
     this._stoppedByBackground = false;
     this.setServerState({ status: 'starting', port: null });
+    const useRustCore = this.rustPlayback && rustCoreCanServe();
+    // one server at a time: the choice may differ from the last enable
+    if (useRustCore !== this._usingRustCore) {
+      this.stopServer();
+      this._usingRustCore = useRustCore;
+    }
     // Once per manager: the bridge server keeps its callbacks across stop, so
     // registering on every enable would handle each request once more per
     // foreground.
-    if (!this._handlersRegistered) {
+    if (!useRustCore && !this._handlersRegistered) {
       this._handlersRegistered = true;
       this.addRequestHandlers();
     }
     // A missing cache-registry file must not kill server start (read side
     // degrades to an empty registry).
-    this.loadCacheFromStorage().catch(() => {});
+    const loading = this.loadCacheFromStorage().catch(() => {});
+    if (useRustCore) {
+      // The core needs the index's totals before it serves a kept part.
+      await loading;
+      if (cycle !== this._enableCycle) {
+        return;
+      }
+      saveRustCoreTotals(this.cacheFolder, this._segmentTotalLengths);
+    }
 
     const attemptedPorts: number[] = [];
     let attemptPort = port;
@@ -772,12 +845,17 @@ export class CacheManager
     for (let attempt = 1; attempt <= MAX_START_RETRIES; attempt++) {
       attemptedPorts.push(attemptPort);
       try {
-        const boundPort = await this._bridgeServer.listen(attemptPort);
+        const boundPort = useRustCore
+          ? await startRustCore(attemptPort, this.cacheFolder)
+          : await this._bridgeServer.listen(attemptPort);
         if (cycle !== this._enableCycle) {
           // stale success of a cancelled cycle (disable already ran) — ignore
           return;
         }
         this.setServerState({ status: 'ready', port: boundPort });
+        if (useRustCore) {
+          this.watchRustCore(cycle);
+        }
         return;
       } catch (error) {
         if (cycle !== this._enableCycle) {
@@ -786,7 +864,7 @@ export class CacheManager
         }
         lastError = error;
         // stop any half-started native server before the next attempt
-        this._bridgeServer.stop();
+        this.stopServer();
         if (attempt < MAX_START_RETRIES) {
           // fresh random port (49152-65535), distinct from every failed one
           do {
@@ -814,12 +892,160 @@ export class CacheManager
     this._enableCycle++;
     this._stoppedByBackground = cause === 'backgrounded';
     this.setServerState({ status: 'idle', port: null });
-    this._bridgeServer?.stop();
+    this.stopServer();
     //
     this._preCache?.cancelCachingList();
     this._sessionTask?.cancelAllTask();
     //
     this.saveCacheToStorage();
+    this.unwatchRustCore();
+    // What the core wrote last is listed and saved too. With no index here the
+    // reports stay in the core for the next manager.
+    if (this._usingRustCore && this._memoryCache) {
+      this.syncRustCore()
+        .then(() => this.saveCacheToStorage())
+        .catch(() => {});
+    }
+  }
+
+  // - MARK: Rust core bookkeeping: the core writes, this index lists.
+  private watchRustCore(cycle: number) {
+    clearTimeout(this._rustPollTimer);
+    const timer = setTimeout(async () => {
+      await this.syncRustCore().catch(() => {});
+      if (cycle === this._enableCycle && this._serverState.status === 'ready') {
+        this.watchRustCore(cycle);
+      }
+    }, RUST_POLL_MS);
+    // under Node a waiting poll must not keep the process alive
+    (timer as { unref?: () => void }).unref?.();
+    this._rustPollTimer = timer;
+  }
+
+  private unwatchRustCore() {
+    clearTimeout(this._rustPollTimer);
+    this.holdRustDownloads([]);
+  }
+
+  private async syncRustCore(): Promise<void> {
+    const cycle = this._enableCycle;
+    const sent = ++this._rustSequence;
+    const poll = await pollRustCore();
+    if (!poll) {
+      return;
+    }
+    const current =
+      cycle === this._enableCycle && this._serverState.status === 'ready';
+    // before the reports: listing one must not evict a video being fetched
+    if (current) {
+      this.holdRustDownloads(poll.busy.map(cacheKeyOfFile));
+    }
+    poll.reports.forEach((report) => this.applyRustReport(report, sent));
+    // the core stopped without being told to
+    if (current && poll.port !== this._serverState.port) {
+      this.unwatchRustCore();
+      this.setServerState({ status: 'failed', port: null });
+    }
+  }
+
+  private holdRustDownloads(keys: string[]) {
+    const busy = new Set(keys);
+    busy.forEach((key) => {
+      if (!this._rustBusy.has(key)) {
+        setDownloading(key, true);
+      }
+    });
+    this._rustBusy.forEach((key) => {
+      if (!busy.has(key)) {
+        setDownloading(key, false);
+      }
+    });
+    this._rustBusy = busy;
+  }
+
+  private applyRustReport(report: RustCoreReport, sent: number) {
+    const key = cacheKeyOfFile(
+      report.kind === 'playlist' ? report.file : report.owner
+    );
+    const removedAt = Math.max(
+      this._rustRemovedAt.get(key) ?? 0,
+      this._rustRemovedAt.get('') ?? 0
+    );
+    if (removedAt > sent) {
+      return;
+    }
+    const path = this.cacheFolder + report.file;
+    if (report.kind === 'playlist') {
+      this.emitCacheStatus(key, report.status);
+      if (report.bytes !== undefined) {
+        this.registerHlsOwner(key, path, report.bytes);
+      }
+      return;
+    }
+    this.registerSegmentUnderOwner(key, path, report.bytes);
+    if (report.total !== undefined) {
+      this._segmentTotalLengths.set(path, report.total);
+    }
+  }
+
+  // The native call is made before this returns, so every later poll is
+  // answered after the core has dropped the video.
+  private cancelRustWrites(
+    playlistFile: string,
+    listed: boolean
+  ): Promise<string[]> {
+    this._rustRemovedAt.set(
+      playlistFile && cacheKeyOfFile(playlistFile),
+      ++this._rustSequence
+    );
+    return cancelInRustCore(playlistFile, listed);
+  }
+
+  private fileNameOf(path: string): string {
+    return path.slice(path.lastIndexOf('/') + 1);
+  }
+
+  private async unlinkIfThere(paths: string[]): Promise<void> {
+    await Promise.all(
+      paths.map(async (path) => {
+        this._segmentTotalLengths.delete(path);
+        try {
+          await this._storage.unlinkFile(path);
+        } catch (_error) {
+          // named, but never written or already deleted
+        }
+      })
+    );
+  }
+
+  // The files the core named for a removed video, and the entries of the
+  // playlists among them (the variants of a removed master).
+  private async deleteRustFiles(names: string[]): Promise<void> {
+    for (const name of names) {
+      const key = cacheKeyOfFile(name);
+      if (!name.endsWith('.m3u8') || !this.registryKeys().includes(key)) {
+        continue;
+      }
+      const entry = this._memoryCache?.get(key);
+      if (entry?.kind === 'hls') {
+        this._memoryCache?.syncCache(key);
+        await this.unlinkIfThere(entry.segmentPaths);
+      }
+    }
+    await this.unlinkIfThere(names.map((name) => this.cacheFolder + name));
+  }
+  // END: Rust core bookkeeping
+
+  private stopServer() {
+    if (!this._usingRustCore) {
+      this._bridgeServer?.stop();
+      return;
+    }
+    try {
+      stopRustCore();
+    } catch (_error) {
+      // a binary without the method never started it either
+    }
   }
 
   /**
@@ -1196,7 +1422,11 @@ export class CacheManager
             // — registerSegmentUnderOwner no-ops on an already-listed path,
             // so a genuine repeat request still does not double-count).
             if (ownerKey) {
-              this.registerSegmentUnderOwner(ownerKey, absFilePath, streamData);
+              this.registerSegmentUnderOwner(
+                ownerKey,
+                absFilePath,
+                CacheManager.byteLengthOfBase64(streamData)
+              );
             }
 
             // TASK-007 (UC-RangedCacheHitContentRange steps 3-5): a total is
@@ -1323,7 +1553,7 @@ export class CacheManager
           this.registerSegmentUnderOwner(
             ownerKey,
             promoteResult.finalPath,
-            rawBody
+            CacheManager.byteLengthOfBase64(rawBody)
           );
 
           // TASK-005/TASK-006 (UC-RangedCacheHitContentRange steps 1-2): a
@@ -1396,7 +1626,7 @@ export class CacheManager
   private registerSegmentUnderOwner(
     ownerKey: string,
     segmentPath: string,
-    data: string
+    bytes: number
   ): void {
     const owner = this._memoryCache?.get(ownerKey);
     if (!owner || owner.kind !== 'hls') {
@@ -1406,7 +1636,6 @@ export class CacheManager
       return;
     }
 
-    const bytes = CacheManager.byteLengthOfBase64(data);
     const updated: CacheEntry = {
       ...owner,
       segmentPaths: [...owner.segmentPaths, segmentPath],

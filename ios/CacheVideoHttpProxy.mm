@@ -6,6 +6,15 @@
 #import "GCDWebServerDataRequest.h"
 #import "GCDWebServerPrivate.h"
 
+#import <objc/runtime.h>
+
+// The header comes with the linked framework, so it is absent when the pod was
+// installed without a built Rust core.
+#if __has_include("rncv_core.h")
+#import "rncv_core.h"
+#define RNCV_HAS_RUST_CORE 1
+#endif
+
 @implementation CacheVideoHttpProxy
 
 @synthesize callableJSModules = _callableJSModules;
@@ -235,6 +244,147 @@ RCT_EXPORT_METHOD(cancelDownload: (NSString *) requestId
 {
     reject(@"NOT_IMPLEMENTED", @"cancelDownload is not implemented on iOS — the Android-only transport fix does not apply here", nil);
 }
+
+// The Rust methods take their values as `id` and check the class here. React
+// Native does not: declared as `double`, `BOOL` or `NSString *`, a null arrives
+// as 0 or NO, and a value of another type arrives as it is, which ends the app
+// at the first string message sent to it.
+//
+// React Native builds each call from `methodSignatureForSelector:`, and NSObject
+// answers that from the generated protocol, with `double` and `BOOL`. So the
+// methods whose types differ from it answer with their own.
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
+    if (selector == @selector(rustStart:resolve:reject:) ||
+        selector == @selector(rustServe:cacheFolder:denylist:resolve:reject:) ||
+        selector == @selector(rustCancel:listed:resolve:reject:)) {
+        Method method = class_getInstanceMethod([self class], selector);
+        return [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
+    }
+    return [super methodSignatureForSelector:selector];
+}
+
+#ifdef RNCV_HAS_RUST_CORE
+static BOOL RNCVIsBool(id value) {
+    return value != nil && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
+}
+
+// NULL for anything but a string; the core refuses it.
+static const char *RNCVText(id value) {
+    return [value isKindOfClass:[NSString class]] ? [(NSString *)value UTF8String] : NULL;
+}
+
+// Written so that NaN is refused as well.
+static BOOL RNCVIsPort(id value) {
+    if (![value isKindOfClass:[NSNumber class]] || RNCVIsBool(value)) {
+        return NO;
+    }
+    double port = [(NSNumber *)value doubleValue];
+    return port >= 0 && port <= 65535 && port == (int32_t)port;
+}
+
+static void RNCVSettleStart(int32_t bound,
+                            RCTPromiseResolveBlock resolve,
+                            RCTPromiseRejectBlock reject) {
+    if (bound < 0) {
+        reject(@"RUST_START_FAILED", [NSString stringWithFormat:@"the Rust server did not start (code %d)", bound], nil);
+    } else {
+        resolve(@(bound));
+    }
+}
+
+// Settles with a string of the core, and frees it.
+static void RNCVSettleCall(char *answer,
+                           RCTPromiseResolveBlock resolve,
+                           RCTPromiseRejectBlock reject) {
+    NSString *text = answer != NULL ? [NSString stringWithUTF8String:answer] : nil;
+    rncv_core_free(answer);
+    if (text == nil) {
+        reject(@"RUST_CALL_FAILED", @"the Rust core did not answer", nil);
+    } else {
+        resolve(text);
+    }
+}
+#endif
+
+// `id` where the protocol says `double` or `BOOL` is meant, see above.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmismatched-parameter-types"
+
+RCT_EXPORT_METHOD(rustStart: (id) port
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    if (!RNCVIsPort(port)) {
+        reject(@"RUST_START_FAILED", @"not a port", nil);
+        return;
+    }
+    RNCVSettleStart(rncv_core_start([(NSNumber *)port intValue]), resolve, reject);
+#else
+    reject(@"RUST_START_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustServe: (id) port
+                  cacheFolder: (id) cacheFolder
+                  denylist: (id) denylist
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    if (!RNCVIsPort(port)) {
+        reject(@"RUST_START_FAILED", @"not a port", nil);
+        return;
+    }
+    RNCVSettleStart(rncv_core_serve([(NSNumber *)port intValue], RNCVText(cacheFolder), RNCVText(denylist)),
+                    resolve, reject);
+#else
+    reject(@"RUST_START_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustStop)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    rncv_core_stop();
+#endif
+}
+
+RCT_EXPORT_METHOD(rustPoll: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    RNCVSettleCall(rncv_core_poll(), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustCancel: (id) playlistFile
+                  listed: (id) listed
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    if (!RNCVIsBool(listed)) {
+        reject(@"RUST_CALL_FAILED", @"listed must be a boolean", nil);
+        return;
+    }
+    RNCVSettleCall(rncv_core_cancel(RNCVText(playlistFile), [(NSNumber *)listed boolValue] ? 1 : 0), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustSaveTotals: (id) cacheFolder
+                  totals: (id) totals)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    rncv_core_save_totals(RNCVText(cacheFolder), RNCVText(totals));
+#endif
+}
+
+#pragma clang diagnostic pop
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
     (const facebook::react::ObjCTurboModule::InitParams &)params

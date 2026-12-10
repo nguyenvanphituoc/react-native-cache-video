@@ -1,0 +1,10 @@
+# ESLint reads this file instead of "eslintIgnore" in package.json, so the
+# entries of that field are repeated here.
+node_modules/
+lib/
+plugin/build/
+android/build/
+
+# Rust compiler output and built libraries
+rust/target/
+rust/dist/

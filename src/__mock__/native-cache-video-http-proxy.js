@@ -23,6 +23,34 @@ let downloadBehavior = defaultDownloadBehavior();
 // calls only (removed once settled, either way).
 const pendingDownloads = new Map();
 
+let rustCoreMissing = false;
+// The caching server's port, and what it has to report.
+let rustPort = 0;
+let rustBusy = [];
+let rustReports = [];
+let rustCancelBehavior = { kind: 'resolve', value: [] };
+
+function rustRejection(reason, code) {
+  const error = new Error(reason);
+  error.code = code;
+  const rejection = Promise.reject(error);
+  rejection.catch(() => {});
+  return rejection;
+}
+
+function rustStartResult(port) {
+  let reason;
+  if (rustCoreMissing) {
+    reason = 'the Rust core is not in this build';
+  } else if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    reason = 'not a port';
+  }
+  if (reason) {
+    return rustRejection(reason, 'RUST_START_FAILED');
+  }
+  return Promise.resolve(port || 49152);
+}
+
 const NativeCacheVideoHttpProxyMock = {
   start: jest.fn((_port, _serviceName) => {
     if (startBehavior.kind === 'throw') {
@@ -189,7 +217,88 @@ const NativeCacheVideoHttpProxyMock = {
     return Promise.resolve();
   }),
 
+  // Mirrors the native contract: resolves the bound port (any free one for 0)
+  // and rejects RUST_START_FAILED for a value that is not a port, and for every
+  // call after __setRustCoreMissing() (an app built without the core).
+  rustStart: jest.fn((port) => rustStartResult(port)),
+
+  // As rustStart; the real core also refuses a cache folder that is not an
+  // absolute path, and reads one parameter name per ended line.
+  rustServe: jest.fn((port, cacheFolder, denylist) => {
+    const violations = NativeCacheVideoHttpProxyMock.__contractViolations;
+    if (typeof cacheFolder !== 'string' || !cacheFolder) {
+      violations.push(`cacheFolder is ${String(cacheFolder)}`);
+    }
+    if (typeof denylist !== 'string' || /[^\n]$/.test(denylist)) {
+      violations.push(`denylist is not ended lines: ${String(denylist)}`);
+    }
+    const result = rustStartResult(port);
+    result.then(
+      (bound) => {
+        rustPort = bound;
+      },
+      () => {}
+    );
+    return result;
+  }),
+
+  rustStop: jest.fn(() => {
+    rustPort = 0;
+  }),
+
+  // As the core: each report and busy name is given once, then forgotten
+  // (busy stays until the next __setRustReports).
+  rustPoll: jest.fn(() => {
+    if (rustCoreMissing) {
+      return rustRejection('the Rust core is not in this build', 'RUST_CALL');
+    }
+    const reports = rustReports;
+    rustReports = [];
+    return Promise.resolve(
+      JSON.stringify({ port: rustPort, busy: rustBusy, reports })
+    );
+  }),
+
+  // As the core: what was not yet taken of a cancelled video is dropped.
+  rustCancel: jest.fn((playlistFile, listed) => {
+    const violations = NativeCacheVideoHttpProxyMock.__contractViolations;
+    if (typeof playlistFile !== 'string' || typeof listed !== 'boolean') {
+      violations.push(`rustCancel(${playlistFile}, ${listed})`);
+    }
+    rustReports = rustReports.filter(
+      (report) =>
+        playlistFile !== '' && (report.owner || report.file) !== playlistFile
+    );
+    if (rustCancelBehavior.kind === 'reject') {
+      return rustRejection(rustCancelBehavior.value, 'RUST_CALL_FAILED');
+    }
+    return Promise.resolve(JSON.stringify(rustCancelBehavior.value));
+  }),
+
+  rustSaveTotals: jest.fn((cacheFolder, totals) => {
+    const violations = NativeCacheVideoHttpProxyMock.__contractViolations;
+    if (!cacheFolder || !/^(\d+\t[^\t\n/]+\n)+$/.test(totals)) {
+      violations.push(`rustSaveTotals: ${String(totals)}`);
+    }
+  }),
+
   // --- test knobs -----------------------------------------------------------
+  __setRustCoreMissing() {
+    rustCoreMissing = true;
+  },
+  __setRustReports(reports, busy = []) {
+    rustReports = reports;
+    rustBusy = busy;
+  },
+  __setRustFiles(files) {
+    rustCancelBehavior = { kind: 'resolve', value: files };
+  },
+  __setRustCancelRejection(reason) {
+    rustCancelBehavior = { kind: 'reject', value: reason };
+  },
+  __stopRustCoreUnasked() {
+    rustPort = 0;
+  },
   __setStartResult(value) {
     startBehavior = { kind: 'resolve', value };
   },
@@ -209,6 +318,17 @@ const NativeCacheVideoHttpProxyMock = {
     startBehavior = defaultStartBehavior();
     downloadBehavior = defaultDownloadBehavior();
     pendingDownloads.clear();
+    rustCoreMissing = false;
+    rustPort = 0;
+    rustBusy = [];
+    rustReports = [];
+    rustCancelBehavior = { kind: 'resolve', value: [] };
+    NativeCacheVideoHttpProxyMock.rustPoll.mockClear();
+    NativeCacheVideoHttpProxyMock.rustCancel.mockClear();
+    NativeCacheVideoHttpProxyMock.rustSaveTotals.mockClear();
+    NativeCacheVideoHttpProxyMock.rustStart.mockClear();
+    NativeCacheVideoHttpProxyMock.rustServe.mockClear();
+    NativeCacheVideoHttpProxyMock.rustStop.mockClear();
     NativeCacheVideoHttpProxyMock.start.mockClear();
     NativeCacheVideoHttpProxyMock.stop.mockClear();
     NativeCacheVideoHttpProxyMock.respond.mockClear();

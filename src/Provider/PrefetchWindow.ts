@@ -165,6 +165,36 @@ export function selectVariant(text: string, baseUrl: string): string | null {
   return best ? absoluteURL(best.uri, baseUrl) : null;
 }
 
+/** One media segment line, and the `EXT-X-MAP` file that applies to it. */
+interface Segment {
+  url: string;
+  initUrl?: string;
+}
+
+// The file an `EXT-X-MAP` line names, or undefined for a line without a quoted
+// `URI` or with one that is not a web address. `[^"]` keeps a following
+// `BYTERANGE` attribute out of the address.
+function mapUrlOf(line: string, baseUrl: string): string | undefined {
+  const uri = /[:,]URI="([^"]+)"/.exec(line)?.[1];
+  if (!uri || /^(?!https?:)[a-z][a-z\d+.-]*:/i.test(uri)) {
+    return undefined;
+  }
+  return absoluteURL(uri, baseUrl);
+}
+
+function segmentsOf(text: string, baseUrl: string): Segment[] {
+  const segments: Segment[] = [];
+  let initUrl: string | undefined;
+  for (const line of text.split('\n').map((l) => l.trim())) {
+    if (line.startsWith('#EXT-X-MAP:')) {
+      initUrl = mapUrlOf(line, baseUrl);
+    } else if (line && !line.startsWith('#')) {
+      segments.push({ url: absoluteURL(line, baseUrl), initUrl });
+    }
+  }
+  return segments;
+}
+
 export interface SetActiveWindowOpts {
   ahead?: number;
   behind?: number;
@@ -495,11 +525,11 @@ export class PrefetchWindow {
       return { url, status: 'cancelled', segmentsIngested: 0 };
     }
 
-    let segmentUrls: string[];
+    let segments: Segment[];
     let playlistText: string;
     try {
       const fetched = await this.fetchPlaylist(url);
-      segmentUrls = fetched.segmentUrls;
+      segments = fetched.segments;
       playlistText = fetched.text;
     } catch (error) {
       // PREFETCH_CANCELLED-equivalent: origin/network failure while
@@ -528,10 +558,19 @@ export class PrefetchWindow {
     // TS-REQ-segmentCount-boundary: 0 -> playlist only; a count greater than
     // the playlist's actual segment count is naturally clamped by slice().
     const n = Number.isFinite(segmentCount) ? Math.max(0, segmentCount) : 0;
-    const targets = segmentUrls.slice(0, n);
+    // The files of the first n segments, each map before the segment that
+    // needs it. By cache key, so a file that lines share is downloaded once.
+    const targets = new Map<string, { fileUrl: string; isMap: boolean }>();
+    for (const { url: fileUrl, initUrl } of segments.slice(0, n)) {
+      if (initUrl) {
+        const key = CacheKeyPolicy.keyFor(initUrl);
+        targets.set(key, targets.get(key) ?? { fileUrl: initUrl, isMap: true });
+      }
+      targets.set(CacheKeyPolicy.keyFor(fileUrl), { fileUrl, isMap: false });
+    }
 
     let ingested = 0;
-    for (const segmentUrl of targets) {
+    for (const { fileUrl, isMap } of targets.values()) {
       if (isCancelled()) {
         return { url, status: 'cancelled', segmentsIngested: ingested };
       }
@@ -542,13 +581,15 @@ export class PrefetchWindow {
         return { url, status: 'cancelled', segmentsIngested: ingested };
       }
 
-      const success = await this.ingestSegment(segmentUrl, ownerKey);
+      const success = await this.ingestSegment(fileUrl, ownerKey);
       if (!success) {
         // step 5: stop after the current in-flight segment settles, do not
         // start the next one.
         return { url, status: 'cancelled', segmentsIngested: ingested };
       }
-      ingested++;
+      if (!isMap) {
+        ingested++;
+      }
     }
 
     return { url, status: 'settled', segmentsIngested: ingested };
@@ -568,8 +609,8 @@ export class PrefetchWindow {
   }
 
   // Fetch the playlist body (tagged as a prefetch fetch — never counted by
-  // isBusy()) and resolve its segment URIs to absolute URLs via the SAME
-  // `absoluteURL` helper `processPlaylistLine` uses for the proxy's own
+  // isBusy()) and resolve its segment and map URIs to absolute URLs via the
+  // SAME `absoluteURL` helper `processPlaylistLine` uses for the proxy's own
   // playlist rewrite (Utils/util.ts) — lines starting with '#' are tags,
   // everything else is a segment URI (relative or absolute). Also returns
   // the decoded raw text (BUG-3 fix, r2-a1) so `registerPrefetchedPlaylist`
@@ -581,7 +622,7 @@ export class PrefetchWindow {
     // never themselves masters), so one level is the complete case; the flag
     // makes a malformed/self-referential ladder terminate instead of looping.
     allowVariantDescent: boolean = true
-  ): Promise<{ text: string; segmentUrls: string[] }> {
+  ): Promise<{ text: string; segments: Segment[] }> {
     this.markPrefetch(playlistUrl, true);
     let response;
     try {
@@ -599,11 +640,6 @@ export class PrefetchWindow {
     const Buffer = require('buffer').Buffer;
     const text = Buffer.from(response?.data ?? '', 'base64').toString('utf8');
 
-    const uris = text
-      .split('\n')
-      .map((line: string) => line.trim())
-      .filter((line: string) => line.length > 0 && !line.startsWith('#'));
-
     // BUG-12 (UC-SlidingWindowSegmentDelivery, hypothesis (a) — CONFIRMED
     // against https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8): a MASTER
     // playlist's non-tag lines are variant playlist URIs, not media segments.
@@ -616,15 +652,11 @@ export class PrefetchWindow {
         const variant = await this.fetchPlaylist(variantUrl, false);
         // Return the MASTER's text (it is what this url caches/serves as the
         // playlist body) with the VARIANT's real media segments.
-        return { text, segmentUrls: variant.segmentUrls };
+        return { text, segments: variant.segments };
       }
     }
 
-    const segmentUrls = uris.map((line: string) =>
-      absoluteURL(line, playlistUrl)
-    );
-
-    return { text, segmentUrls };
+    return { text, segments: segmentsOf(text, playlistUrl) };
   }
 
   // BUG-3 fix (r2-a1, round-ledger D6): the prescribed fix route — invoke

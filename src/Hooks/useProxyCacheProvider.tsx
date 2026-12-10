@@ -34,10 +34,15 @@ CacheManagerContext.displayName = Symbol('CacheManagerContext').toString();
 export const CacheManagerProvider = ({
   cachePolicy,
   devMode = true,
+  rustPlayback = false,
   children,
 }: {
   cachePolicy?: MemoryCachePolicyInterface;
   devMode?: boolean;
+  /** HLS is downloaded, saved and served by the Rust core, unless the app
+   * has a `urlKeyExtractor`. Its downloads use their own client: no app
+   * interceptors, system proxy, certificate pinning or cookies. */
+  rustPlayback?: boolean;
   children: any;
 }) => {
   // Built once, on the first render only (a lazy useState initializer).
@@ -69,6 +74,7 @@ export const CacheManagerProvider = ({
     const server = cacheManager;
     if (isForeground) {
       const port = portGenerate();
+      server.rustPlayback = rustPlayback;
       // Result-aware start: terminal failure is already observable via
       // serverState ('failed') + the ServerStartFailed notification, so the
       // rejection is intentionally not re-thrown into the effect.
@@ -85,7 +91,7 @@ export const CacheManagerProvider = ({
     return () => {
       server.disableBridgeServer();
     };
-  }, [cacheManager, isForeground]);
+  }, [cacheManager, isForeground, rustPlayback]);
 
   return (
     <CacheManagerContext.Provider

@@ -19,3 +19,17 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// The certificate verifier's Kotlin component that ships beside the library's
+// built Rust core. The Expo config plugin adds the same lines.
+allprojects {
+    repositories {
+        def rncv = rootProject.findProject(':react-native-cache-video')
+        if (rncv != null) {
+            maven {
+                url = new File(rncv.projectDir, '../rust/dist/android/maven')
+                content { includeGroup 'rustls' }
+            }
+        }
+    }
+}

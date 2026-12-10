@@ -1015,14 +1015,13 @@ describe('BUG-12 — master-playlist descent (UC-SlidingWindowSegmentDelivery)',
     // against the live origin 2026-08-20:
     //   .../x36xhzz/url_2/url_526/...ts -> 200, 272412 bytes
     //   .../x36xhzz/url_526/...ts       -> 404
-    expect(result.segmentUrls).toEqual([
+    const segmentUrls = result.segments.map((s: { url: string }) => s.url);
+    expect(segmentUrls).toEqual([
       'https://test-streams.mux.dev/x36xhzz/url_2/url_526/193039199_mp4_h264_aac_ld_7.ts',
       'https://test-streams.mux.dev/x36xhzz/url_2/url_527/193039199_mp4_h264_aac_ld_7.ts',
       'https://test-streams.mux.dev/x36xhzz/url_2/url_528/193039199_mp4_h264_aac_ld_7.ts',
     ]);
-    expect(result.segmentUrls.every((u: string) => u.endsWith('.ts'))).toBe(
-      true
-    );
+    expect(segmentUrls.every((u: string) => u.endsWith('.ts'))).toBe(true);
     // the cached body remains the MASTER — that is what this URL serves
     expect(result.text).toBe(MUX_MASTER);
   });
@@ -1042,7 +1041,7 @@ describe('BUG-12 — master-playlist descent (UC-SlidingWindowSegmentDelivery)',
     const result = await (window as any).fetchPlaylist(MUX_MASTER_URL);
 
     expect(seen).toHaveLength(1);
-    expect(result.segmentUrls).toHaveLength(3);
+    expect(result.segments).toHaveLength(3);
     expect(result.text).toBe(MUX_VARIANT);
   });
 
@@ -1065,6 +1064,6 @@ describe('BUG-12 — master-playlist descent (UC-SlidingWindowSegmentDelivery)',
     expect(seen).toHaveLength(2);
     // the inner level is not descended again, so its non-tag lines come back
     // as-is rather than recursing forever
-    expect(result.segmentUrls).toHaveLength(5);
+    expect(result.segments).toHaveLength(5);
   });
 });

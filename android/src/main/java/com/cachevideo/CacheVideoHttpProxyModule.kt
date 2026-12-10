@@ -157,6 +157,84 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     promise.resolve(null)
   }
 
+  override fun rustStart(port: Double, promise: Promise) {
+    startRustCore(port, promise) { RustCore.start(it) }
+  }
+
+  // The strings of the Rust methods are declared nullable: JavaScript can pass
+  // null, and a non-null Kotlin parameter turns that into an NPE that ends the
+  // app. A value of another type is refused by React Native before it gets here.
+  override fun rustServe(port: Double, cacheFolder: String?, denylist: String?, promise: Promise) {
+    if (cacheFolder == null || denylist == null) {
+      promise.reject("RUST_START_FAILED", "cacheFolder and denylist must be strings")
+      return
+    }
+    startRustCore(port, promise) { RustCore.serve(it, cacheFolder, denylist) }
+  }
+
+  override fun rustStop() {
+    try {
+      RustCore.stop()
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustStop: the Rust core is not in this build")
+    }
+  }
+
+  override fun rustPoll(promise: Promise) {
+    callRustCore(promise) { RustCore.poll() }
+  }
+
+  override fun rustCancel(playlistFile: String?, listed: Boolean, promise: Promise) {
+    if (playlistFile == null) {
+      promise.reject("RUST_CALL_FAILED", "playlistFile must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.cancel(playlistFile, listed) }
+  }
+
+  override fun rustSaveTotals(cacheFolder: String?, totals: String?) {
+    if (cacheFolder == null || totals == null) {
+      return
+    }
+    try {
+      RustCore.saveTotals(cacheFolder, totals)
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustSaveTotals: the Rust core is not in this build")
+    }
+  }
+
+  private fun callRustCore(promise: Promise, call: () -> String?) {
+    try {
+      val answer = call()
+      if (answer == null) {
+        promise.reject("RUST_CALL_FAILED", "the Rust core did not answer")
+      } else {
+        promise.resolve(answer)
+      }
+    } catch (e: LinkageError) {
+      promise.reject("RUST_CALL_FAILED", "the Rust core is not in this build", e)
+    }
+  }
+
+  private fun startRustCore(port: Double, promise: Promise, start: (Int) -> Int) {
+    if (port % 1.0 != 0.0 || port < 0 || port > 65535) {
+      promise.reject("RUST_START_FAILED", "not a port: $port")
+      return
+    }
+    try {
+      // A verifier that did not start is reported by each request.
+      RustCore.init(reactContext.applicationContext)
+      val bound = start(port.toInt())
+      if (bound < 0) {
+        promise.reject("RUST_START_FAILED", "the Rust server did not start (code $bound)")
+      } else {
+        promise.resolve(bound)
+      }
+    } catch (e: LinkageError) {
+      promise.reject("RUST_START_FAILED", "the Rust core is not in this build", e)
+    }
+  }
+
   private fun applyHeaders(builder: Request.Builder, headersJson: String, requestId: String) {
     if (headersJson.isBlank() || headersJson == "{}") {
       return

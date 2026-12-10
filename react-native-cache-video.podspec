@@ -15,6 +15,14 @@ Pod::Spec.new do |s|
 
   s.source_files = "ios/**/*.{h,m,mm}"
 
+  # The Rust core is linked only when `scripts/rust/build.sh ios` has run before
+  # `pod install`. Without it `rustStart` rejects.
+  rust_core = "rust/dist/ios/RncvCore.xcframework"
+  if File.exist?(File.join(__dir__, rust_core))
+    s.vendored_frameworks = rust_core
+    s.frameworks = "Security", "CoreFoundation"
+  end
+
   # RN >= 0.71 always provides this helper; the library is New-Architecture-only.
   install_modules_dependencies(s)
 end

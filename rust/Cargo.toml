@@ -1,0 +1,38 @@
+[package]
+name = "rncv_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+# A plain library for the tests. scripts/rust/build.sh asks for the static or
+# shared form: listing those here beside this one switches link-time
+# optimisation off and leaves bitcode that Apple's tools cannot read.
+crate-type = ["lib"]
+
+[dependencies]
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# 0.6 carries the Android Kotlin component inside its crate; 0.7 does not.
+rustls-platform-verifier = "0.6"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+core-foundation-sys = "0.8"
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# Unwinding, so a fault can be caught instead of ending the host app.
+panic = "unwind"
+strip = true

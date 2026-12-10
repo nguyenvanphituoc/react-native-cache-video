@@ -3,6 +3,7 @@ import {
   withAndroidManifest,
   withDangerousMod,
   withInfoPlist,
+  withProjectBuildGradle,
 } from '@expo/config-plugins';
 import type { ConfigPlugin } from '@expo/config-plugins';
 import { promises as fs } from 'fs';
@@ -17,6 +18,9 @@ import * as path from 'path';
  *   - Android: cleartext permitted to 127.0.0.1 / localhost (scoped, not blanket)
  *   - iOS:     an ATS exception for localhost / 127.0.0.1 (localhost is NOT ATS-exempt here —
  *              proven by the bundled example/ios Info.plist)
+ *
+ * It also declares, in the Android root build.gradle, the Maven repository of the certificate
+ * verifier that ships beside the built Rust core. Without the core nothing is resolved from it.
  *
  * The plugin injects exactly that and nothing else. The TurboModule itself autolinks through
  * React Native autolinking (which Expo prebuild respects), so no autolinking glue is added.
@@ -140,9 +144,45 @@ const withIosAtsLoopback: ConfigPlugin = (config) =>
     return cfg;
   });
 
+const VERIFIER_REPOSITORY_MARK =
+  '// react-native-cache-video: certificate verifier repository';
+
+// The library's folder is taken from its Gradle project, wherever autolinking found it.
+const VERIFIER_REPOSITORY_GRADLE = `
+${VERIFIER_REPOSITORY_MARK}
+allprojects {
+  repositories {
+    def rncv = rootProject.findProject(':react-native-cache-video')
+    if (rncv != null) {
+      maven {
+        url = new File(rncv.projectDir, '../rust/dist/android/maven')
+        content { includeGroup 'rustls' }
+      }
+    }
+  }
+}
+`;
+
+/** Android: let the app resolve the library's certificate verifier component. */
+const withAndroidVerifierRepository: ConfigPlugin = (config) =>
+  withProjectBuildGradle(config, (cfg) => {
+    if (cfg.modResults.language !== 'groovy') {
+      console.warn(
+        '[react-native-cache-video] the root build.gradle is not Groovy; declare the Maven ' +
+          'repository <library>/rust/dist/android/maven for the group "rustls" yourself.'
+      );
+      return cfg;
+    }
+    if (!cfg.modResults.contents.includes(VERIFIER_REPOSITORY_MARK)) {
+      cfg.modResults.contents += VERIFIER_REPOSITORY_GRADLE;
+    }
+    return cfg;
+  });
+
 const withRnCacheVideo: ConfigPlugin = (config) => {
   const withAndroid = withAndroidCleartextLoopback(config);
-  return withIosAtsLoopback(withAndroid);
+  const withVerifier = withAndroidVerifierRepository(withAndroid);
+  return withIosAtsLoopback(withVerifier);
 };
 
 export default withRnCacheVideo;
