@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use reqwest::{Client, Method, Response, Url};
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::server::ParsedCertificate;
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, SignatureScheme};
+use rustls::ClientConfig;
+
+pub use crate::revocation::OcspOnlyPlatform;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest silence of an origin, before and during the body.
@@ -70,7 +69,7 @@ impl Origin {
         let verifier = rustls_platform_verifier::Verifier::new(Arc::clone(&provider))
             .map_err(io::Error::other)?;
         #[cfg(target_os = "android")]
-        let verifier = OcspOnlyPlatform(verifier);
+        let verifier = OcspOnlyPlatform::new(verifier);
         let tls = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(io::Error::other)?
@@ -112,71 +111,6 @@ impl Origin {
             }
         })
     }
-}
-
-/// For a platform verifier whose revocation step speaks only OCSP, as Android's
-/// does: it reports a certificate that names no OCSP responder (CRL only, as
-/// many public authorities now issue them) as revoked, whatever its state.
-///
-/// Only that case is let through: reported revoked, nothing stapled, no
-/// responder named. Android reports it after it has accepted the chain, the
-/// dates and the key usage; the host name, which the platform verifier checks
-/// only after a clean answer, is checked here. Every other answer stands.
-#[derive(Debug)]
-pub struct OcspOnlyPlatform<V>(pub V);
-
-impl<V: ServerCertVerifier> ServerCertVerifier for OcspOnlyPlatform<V> {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
-        now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        let answer =
-            self.0
-                .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now);
-        match answer {
-            Err(rustls::Error::InvalidCertificate(CertificateError::Revoked))
-                if ocsp_response.is_empty() && !names_ocsp_responder(end_entity) =>
-            {
-                let certificate = ParsedCertificate::try_from(end_entity)?;
-                rustls::client::verify_server_name(&certificate, server_name)?;
-                Ok(ServerCertVerified::assertion())
-            }
-            answer => answer,
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls12_signature(message, cert, dss)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.0.verify_tls13_signature(message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_verify_schemes()
-    }
-}
-
-/// Whether the certificate holds the object identifier of an OCSP access
-/// method, 1.3.6.1.5.5.7.48.1. DER has one way to write it.
-fn names_ocsp_responder(certificate: &[u8]) -> bool {
-    const OCSP: [u8; 10] = [0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01];
-    certificate.windows(OCSP.len()).any(|window| window == OCSP)
 }
 
 /// Whether `request` would try to connect for this address.

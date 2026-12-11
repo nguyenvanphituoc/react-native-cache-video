@@ -18,6 +18,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # 0.6 carries the Android Kotlin component inside its crate; 0.7 does not.
 rustls-platform-verifier = "0.6"
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -27,6 +28,7 @@ jni = "0.21"
 core-foundation-sys = "0.8"
 
 [dev-dependencies]
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 serde_json = "1"
 
 [profile.release]

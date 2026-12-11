@@ -111,14 +111,15 @@ Still open, and needed before betting:
 Found while `rust-playback` was built (`shapeup/rust-playback/REPORT.md`). Not yet written into the
 requirements or parts above.
 
-- On Android a certificate that names no OCSP responder and was revoked by CRL is accepted: accept or
-  reject this before the core is merged or released.
+- Android revocation for certificates with a revocation list only: the gap was rejected, and the core now
+  fetches the list and refuses when it cannot (`rust/README.md`). For the security test: a revoked
+  certificate on a device, and a network that blocks plain HTTP.
 - By reading, not run: the JavaScript proxy can keep the answer to a `bytes=a-` request under the whole
   file's name, and the core would then serve that part as the whole file.
 - On iOS `rustStart()` called with no argument ends the app.
 - A React Native CLI app must declare the certificate verifier's Maven repository itself, which R1 has to
   remove or document.
-- Size: the largest addition is 2440245 of 3145728 bytes (Android x86_64), before the secret and limits.
+- Size: the largest addition is 2513693 of 3145728 bytes (Android x86_64), before the secret and limits.
 - R8 refuses loopback origins, which includes the local test origin: the checks need an allowance.
 
 ## Unknowns → Spike Needed?

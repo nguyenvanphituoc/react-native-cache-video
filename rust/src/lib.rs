@@ -11,6 +11,7 @@ pub mod origin;
 pub mod playlist;
 mod registry;
 pub use registry::Journal;
+mod revocation;
 pub mod server;
 
 #[cfg(target_os = "android")]

@@ -86,14 +86,28 @@ Evidence: `artifacts/acceptance/20261210T101842Z-rust-final-size-android` and
 
 The client speaks HTTP/1.1 only. Adding HTTP/2 would grow these figures.
 
-## Certificates: the Android revocation limit
+## Certificates: revocation on Android
 
-**On Android, a certificate that names no OCSP responder and has been revoked by CRL is accepted.** The
-platform verifier checks revocation only over OCSP and reports every certificate without a responder as
-revoked, so the core lets that one case through after checking the host name. Such a certificate is not
-revocation-checked on Android. Nothing here shows that revoked certificates are refused there.
+Changed after the runs above, which accepted a revoked certificate that had a revocation list (CRL) only.
+The platform verifier checks revocation only over OCSP and reports every certificate without a responder
+as revoked. For that case the core now fetches the certificate's list and refuses when the list names it,
+or when no current list signed by its issuer can be had. `rust/README.md` lists when that happens.
 
-Revocation was **not accepted** on either platform: no revoked certificate was tried.
+Run after the change, on an Android emulator:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Size added, largest is x86_64 at 2513693 of 3145728 bytes | within | `artifacts/acceptance/20261211T170831Z-rust-final-size-android` |
+| Self-signed origin refused, public HTTPS stream accepted | pass | `artifacts/acceptance/20261211T170931Z-rust-cert-android` |
+| Release app, React Native CLI | pass | `artifacts/acceptance/20261211T170945Z-rust-cli-android` |
+| Release app, Expo | pass | `artifacts/acceptance/20261211T170402Z-rust-expo-android` |
+
+The public stream's certificate named a revocation list and no OCSP responder when it was read on the
+build machine, so its acceptance went through the new check.
+
+**Not accepted:** no revoked certificate was tried on a device. The library's tests refuse one, with a
+generated authority and list. No revoked certificate was tried on iOS, and the iOS apps were not run
+again.
 
 ## What the core logs
 

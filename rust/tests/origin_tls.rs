@@ -1,10 +1,18 @@
 //! What the origin client refuses without a device: addresses it will not
 //! connect to, a platform verifier that was never started, and certificates
-//! a revocation step without an answer must not let through.
+//! whose revocation the platform could not check.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
+use rcgen::{
+    date_time_ymd, BasicConstraints, Certificate, CertificateParams,
+    CertificateRevocationListParams, CrlDistributionPoint, CustomExtension,
+    ExtendedKeyUsagePurpose, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose, RevokedCertParams,
+    SerialNumber,
+};
 use rncv_core::origin::{OcspOnlyPlatform, Origin, OriginError};
 use rncv_core::server::Server;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -104,63 +112,207 @@ impl ServerCertVerifier for Answering {
     }
 }
 
-/// A certificate for `origin.test`, with or without an OCSP responder.
-fn certificate(ocsp_responder: bool) -> CertificateDer<'static> {
-    let mut openssl = std::process::Command::new("openssl");
-    openssl.args([
-        "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-    ]);
-    openssl.args(["-subj", "/CN=origin.test", "-outform", "DER"]);
-    openssl.args(["-keyout", "/dev/null"]);
-    openssl.args(["-addext", "subjectAltName=DNS:origin.test"]);
-    if ocsp_responder {
-        openssl.args(["-addext", "authorityInfoAccess=OCSP;URI:http://ocsp.test"]);
+/// A certificate authority made for one test.
+struct Authority {
+    certificate: Certificate,
+    key: KeyPair,
+}
+
+impl Authority {
+    fn new() -> Self {
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new(Vec::new()).unwrap();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+        let certificate = params.self_signed(&key).unwrap();
+        Self { certificate, key }
     }
-    let output = openssl.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    CertificateDer::from(output.stdout)
+
+    fn chain(&self) -> Vec<CertificateDer<'static>> {
+        vec![self.certificate.der().clone()]
+    }
+
+    /// A certificate for `origin.test` with serial number 7.
+    fn leaf(&self, list: Option<&str>, ocsp_responder: bool) -> CertificateDer<'static> {
+        let mut params = CertificateParams::new(vec!["origin.test".to_string()]).unwrap();
+        params.serial_number = Some(SerialNumber::from(7));
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.use_authority_key_identifier_extension = true;
+        if let Some(list) = list {
+            params.crl_distribution_points = vec![CrlDistributionPoint {
+                uris: vec![list.to_string()],
+            }];
+        }
+        if ocsp_responder {
+            // authorityInfoAccess: OCSP at http://o
+            let mut access = vec![0x30, 0x16, 0x30, 0x14, 0x06, 0x08];
+            access.extend([0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x86, 0x08]);
+            access.extend(b"http://o");
+            let oid = [1, 3, 6, 1, 5, 5, 7, 1, 1];
+            let extension = CustomExtension::from_oid_content(&oid, access);
+            params.custom_extensions = vec![extension];
+        }
+        let key = KeyPair::generate().unwrap();
+        let certificate = params
+            .signed_by(&key, &self.certificate, &self.key)
+            .unwrap();
+        certificate.der().clone()
+    }
+
+    /// Its revocation list, good until the start of `until`.
+    fn list(&self, revoked: &[u64], until: i32) -> Vec<u8> {
+        let revoked_certs = revoked
+            .iter()
+            .map(|&serial| RevokedCertParams {
+                serial_number: SerialNumber::from(serial),
+                revocation_time: date_time_ymd(2020, 1, 2),
+                reason_code: None,
+                invalidity_date: None,
+            })
+            .collect();
+        let params = CertificateRevocationListParams {
+            this_update: date_time_ymd(2020, 1, 1),
+            next_update: date_time_ymd(until, 1, 1),
+            crl_number: SerialNumber::from(1),
+            issuing_distribution_point: None,
+            revoked_certs,
+            key_identifier_method: KeyIdMethod::Sha256,
+        };
+        let list = params.signed_by(&self.certificate, &self.key).unwrap();
+        list.der().to_vec()
+    }
+}
+
+/// A server of one revocation list: its address, and how often it was asked.
+fn list_server(list: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = format!("http://{}/list.crl", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut head = [0u8; 4096];
+            let _ = stream.read(&mut head).unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+            write!(
+                stream,
+                "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n",
+                list.len()
+            )
+            .unwrap();
+            stream.write_all(&list).unwrap();
+        }
+    });
+    (address, asked)
+}
+
+fn revoked() -> rustls::Error {
+    rustls::Error::InvalidCertificate(CertificateError::Revoked)
+}
+
+/// What the wrapper says when the platform answers `answer`.
+fn verify(
+    answer: rustls::Error,
+    leaf: &CertificateDer,
+    chain: &[CertificateDer],
+    name: &str,
+    stapled: &[u8],
+) -> Result<ServerCertVerified, rustls::Error> {
+    OcspOnlyPlatform::new(Answering(Err(answer))).verify_server_cert(
+        leaf,
+        chain,
+        &ServerName::try_from(name).unwrap(),
+        stapled,
+        UnixTime::now(),
+    )
 }
 
 #[test]
-fn lets_through_only_a_revocation_that_could_not_be_checked() {
-    let revoked = rustls::Error::InvalidCertificate(CertificateError::Revoked);
-    let verify = |answer: &rustls::Error, leaf: &CertificateDer, name: &str, stapled: &[u8]| {
-        OcspOnlyPlatform(Answering(Err(answer.clone()))).verify_server_cert(
-            leaf,
-            &[],
-            &ServerName::try_from(name).unwrap(),
-            stapled,
-            UnixTime::now(),
-        )
-    };
-    let crl_only = certificate(false);
-    assert!(verify(&revoked, &crl_only, "origin.test", &[]).is_ok());
+fn accepts_a_certificate_that_its_revocation_list_does_not_name() {
+    let authority = Authority::new();
+    let (address, asked) = list_server(authority.list(&[8], 2099));
+    let leaf = authority.leaf(Some(&address), false);
+    let platform = OcspOnlyPlatform::new(Answering(Err(revoked())));
+    let name = ServerName::try_from("origin.test").unwrap();
+    for _ in 0..2 {
+        platform
+            .verify_server_cert(&leaf, &authority.chain(), &name, &[], UnixTime::now())
+            .unwrap();
+    }
+    // the list is kept for the next connection
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn refuses_a_certificate_that_its_revocation_list_names() {
+    let authority = Authority::new();
+    let (address, asked) = list_server(authority.list(&[7], 2099));
+    let leaf = authority.leaf(Some(&address), false);
+    let answer = verify(revoked(), &leaf, &authority.chain(), "origin.test", &[]);
+    assert_eq!(answer.unwrap_err(), revoked());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn refuses_when_no_trustworthy_revocation_list_can_be_had() {
+    let authority = Authority::new();
+    let (forged, _) = list_server(Authority::new().list(&[], 2099));
+    let (outdated, _) = list_server(authority.list(&[], 2021));
+    let (garbage, _) = list_server(b"not a list".to_vec());
+    // taken and closed again, so nothing listens
+    let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let nobody = format!("http://{}/list.crl", silent.local_addr().unwrap());
+    drop(silent);
+    for list in [
+        Some(forged.as_str()),
+        Some(&outdated),
+        Some(&garbage),
+        Some(&nobody),
+        Some("ldap://origin.test/list"),
+        None,
+    ] {
+        let leaf = authority.leaf(list, false);
+        let answer = verify(revoked(), &leaf, &authority.chain(), "origin.test", &[]);
+        assert_eq!(answer.unwrap_err(), revoked(), "{list:?}");
+    }
+}
+
+#[test]
+fn asks_for_a_list_only_where_the_platform_could_not_check() {
+    let authority = Authority::new();
+    let (address, asked) = list_server(authority.list(&[], 2099));
+    let leaf = authority.leaf(Some(&address), false);
+    let chain = authority.chain();
     // the name is still checked
     assert!(matches!(
-        verify(&revoked, &crl_only, "other.test", &[]),
+        verify(revoked(), &leaf, &chain, "other.test", &[]),
         Err(rustls::Error::InvalidCertificate(_))
     ));
+    // without its issuer the list cannot be checked
+    assert_eq!(
+        verify(revoked(), &leaf, &[], "origin.test", &[]).unwrap_err(),
+        revoked()
+    );
     // a stapled answer, or a responder to ask: revoked means revoked
     assert_eq!(
-        verify(&revoked, &crl_only, "origin.test", &[1]).unwrap_err(),
-        revoked
+        verify(revoked(), &leaf, &chain, "origin.test", &[1]).unwrap_err(),
+        revoked()
     );
+    let with_responder = authority.leaf(Some(&address), true);
     assert_eq!(
-        verify(&revoked, &certificate(true), "origin.test", &[]).unwrap_err(),
-        revoked
+        verify(revoked(), &with_responder, &chain, "origin.test", &[]).unwrap_err(),
+        revoked()
     );
     // and every other refusal stands
     for other in [CertificateError::UnknownIssuer, CertificateError::Expired] {
         let other = rustls::Error::InvalidCertificate(other);
         assert_eq!(
-            verify(&other, &crl_only, "origin.test", &[]).unwrap_err(),
+            verify(other.clone(), &leaf, &chain, "origin.test", &[]).unwrap_err(),
             other
         );
     }
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
 
 #[test]

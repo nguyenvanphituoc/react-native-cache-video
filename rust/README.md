@@ -28,18 +28,28 @@ Its requests do **not** go through the app's networking stack. They skip:
 Headers the player sends with a request are passed on to the origin, except those of the connection
 itself. The client speaks HTTP/1.1 only.
 
-### Certificates, and the Android revocation limit
+### Certificates, and revocation on Android
 
 Certificate chains are judged by the platform's verifier. A self-signed origin is refused.
 
-**On Android, a certificate that names no OCSP responder and has been revoked by CRL is accepted.**
 Android's verifier can only check revocation over OCSP, and reports every certificate without a
-responder as revoked, including the good ones many public authorities now issue. The core lets that one
-case through, after checking the host name itself. Such a certificate is not revocation-checked on
-Android. Do not rely on the core to refuse revoked certificates there. For every other certificate the
-platform's answer stands.
+responder as revoked, including the good ones many public authorities now issue with a revocation list
+(CRL) only. For that case the core checks the host name and then fetches the certificate's own list over
+plain HTTP. The certificate is accepted when a current list, signed by its issuer, does not name it. For
+every other certificate the platform's answer stands.
 
-Revocation was not tested on either platform.
+On Android such a certificate is therefore **refused** when:
+
+- the list cannot be fetched within 5 seconds, is larger than 16 MiB, answers with a redirect, is out of
+  date or is not signed by the issuer;
+- the certificate names no `http` list address (some very short-lived certificates name none);
+- the origin does not send the issuer's certificate.
+
+A list is reused for up to one hour, so a revocation published meanwhile is seen late. Only the origin's
+own certificate is checked against the list, not the issuers above it. The list request is made by the
+core itself, so the app's cleartext traffic setting does not apply to it.
+
+Revocation with a revoked certificate was tried in the library's tests only, not on a device.
 
 ### What the core logs
 
