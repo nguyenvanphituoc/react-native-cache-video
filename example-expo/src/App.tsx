@@ -577,7 +577,7 @@ function Demo() {
     }
   }, [source]);
 
-  const [rustPlayback, setRustPlayback] = React.useState(false);
+  const [rustPlayback, setRustPlayback] = React.useState(true);
 
   return (
     // the key remounts the provider, so the other server starts from nothing

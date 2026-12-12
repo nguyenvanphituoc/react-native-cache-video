@@ -7,14 +7,17 @@ import {
   Settings,
   StyleSheet,
   Text,
-  TurboModuleRegistry,
   View,
 } from 'react-native';
-import { portGenerate, reverseProxyURL } from 'react-native-cache-video';
-import type { Spec } from '../../../src/NativeCacheVideoHttpProxy';
+import {
+  subscribeServerState,
+  useProxyCacheManager,
+  type CacheManager,
+} from 'react-native-cache-video';
 
-// Choose what to play. Each choice is also asked once through the Rust core,
-// with the address `reverseProxyURL` makes for it, and the answer is shown.
+// Choose what to play. Each choice is also asked once through the provider's
+// server, with the address `cacheManager.reverseProxyURL` makes for it, and the
+// answer is shown. Only the package's public API is used here.
 //
 // The certificate check of `scripts/rust/stop-check.sh` asks for the public
 // stream and the self-signed origin and reports both answers to the test origin.
@@ -49,30 +52,42 @@ export const SOURCES = {
   },
 } satisfies Record<string, Source>;
 
-const core = TurboModuleRegistry.get<Spec>('CacheVideoHttpProxy');
-
-// One core server for the app, started on first use.
-let corePort: Promise<number> | undefined;
-function startCore(): Promise<number> {
-  if (!corePort) {
-    corePort = core
-      ? core.rustStart(portGenerate())
-      : Promise.reject(new Error('no native module'));
-    corePort.catch(() => {
-      corePort = undefined;
-    });
-  }
-  return corePort;
-}
-
 type Answer = { status: number; reason: string };
 
-async function askCore(uri: string): Promise<Answer> {
+const READY_WAIT_MS = 15000;
+
+// Resolves with the port once the provider's server is ready.
+function whenReady(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      unsubscribe();
+      reject(new Error('the server was not ready in time'));
+    }, READY_WAIT_MS);
+    const unsubscribe = subscribeServerState((state) => {
+      if (state.status === 'ready') {
+        clearTimeout(timer);
+        // never called before `unsubscribe` is assigned: the snapshot may
+        // arrive at once, so defer the removal
+        setTimeout(() => unsubscribe(), 0);
+        resolve();
+      }
+    });
+  });
+}
+
+// Asks the provider's server for the address the player would get. The
+// secret of the core is inside that address, and the manager adds it.
+async function askProxy(
+  cacheManager: CacheManager,
+  uri: string
+): Promise<Answer> {
   try {
-    const port = await startCore();
-    // read each time: another start of the core makes another secret
-    const secret = await core?.rustSecret();
-    const response = await fetch(reverseProxyURL(uri, port, secret));
+    await whenReady();
+    const address = cacheManager.reverseProxyURL(uri);
+    if (address === uri) {
+      return { status: 0, reason: 'not served by the proxy' };
+    }
+    const response = await fetch(address);
     // an error answer of the core says why in its body
     const reason = response.ok ? '' : await response.text();
     return { status: response.status, reason };
@@ -88,9 +103,9 @@ async function launchedForCertificateCheck(): Promise<boolean> {
   return (await Linking.getInitialURL()) === 'rncv://cert-check';
 }
 
-async function runCertificateCheck() {
+async function runCertificateCheck(cacheManager: CacheManager) {
   for (const source of [SOURCES.public, SOURCES.badCertificate]) {
-    const { status, reason } = await askCore(source.uri);
+    const { status, reason } = await askProxy(cacheManager, source.uri);
     const query = [
       `source=${source.id}`,
       `status=${status}`,
@@ -109,6 +124,7 @@ function SourcePicker({
   selected: Source;
   onSelect: (source: Source) => void;
 }) {
+  const { cacheManager } = useProxyCacheManager();
   const [state, setState] = React.useState<'empty' | 'loading' | Answer>(
     'empty'
   );
@@ -118,16 +134,16 @@ function SourcePicker({
     launchedForCertificateCheck().then((wanted) => {
       if (wanted && !certificateCheckStarted) {
         certificateCheckStarted = true;
-        runCertificateCheck();
+        runCertificateCheck(cacheManager);
       }
     });
-  }, []);
+  }, [cacheManager]);
 
   const choose = async (source: Source) => {
     latest.current = source.id;
     onSelect(source);
     setState('loading');
-    const answer = await askCore(source.uri);
+    const answer = await askProxy(cacheManager, source.uri);
     if (latest.current === source.id) {
       setState(answer);
     }
@@ -136,10 +152,10 @@ function SourcePicker({
   let result = '';
   let resultState = 'empty';
   if (state === 'loading') {
-    result = 'core: asking…';
+    result = 'proxy: asking…';
     resultState = 'loading';
   } else if (state !== 'empty') {
-    result = `core: ${state.status} ${state.reason}`;
+    result = `proxy: ${state.status} ${state.reason}`;
     resultState =
       state.status >= 200 && state.status < 300 ? 'success' : 'error';
   }

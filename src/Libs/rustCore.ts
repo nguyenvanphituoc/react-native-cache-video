@@ -1,7 +1,7 @@
 // The Rust core behind the `rustPlayback` option: when it serves, the calls
 // that start and stop it, and what it exchanges with the cache index. Every
 // value from the native side is checked here.
-import { CacheVideoHttpProxy } from './httpProxy';
+import { CacheVideoHttpProxy } from './nativeProxy';
 import type {
   CoreAccessBatchItem,
   CoreCandidate,

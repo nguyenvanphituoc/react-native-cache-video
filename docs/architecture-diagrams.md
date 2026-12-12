@@ -285,6 +285,7 @@ flowchart TD
 | Chỗ khai báo | Vai trò |
 |---|---|
 | `src/NativeCacheVideoHttpProxy.ts` | spec `TurboModule`, đầu vào của codegen |
+| `src/Libs/nativeProxy.ts` | **chỗ duy nhất** lấy module native; không export ra gói. `yarn lint` chạy `scripts/lint/native-seam.mjs` và báo lỗi nếu file ngoài `src/Libs/` (kể cả example) import nó |
 | `package.json`, mục `codegenConfig` | tên spec `RNCacheVideoHttpProxySpec` |
 | `ios/CacheVideoHttpProxy.mm`, `getTurboModule` | nối module iOS vào lớp JSI |
 | `android/.../CacheVideoHttpProxyPackage.kt` | đăng ký `isTurboModule = true` |

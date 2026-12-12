@@ -32,6 +32,7 @@ Minor release. **The Rust core is now the default engine**, so an app that passe
 
 ### Changes
 
+- **Breaking: `HttpProxy` and `CacheVideoHttpProxy` are no longer exported from the package root.** They were the raw native seam. Use `CacheManagerProvider`, `useProxyCacheManager()` and the hooks; `BridgeServer` is still exported. The native module is now reached through one file, `src/Libs/nativeProxy.ts`, and `yarn lint` runs `scripts/lint/native-seam.mjs`, which fails when code outside `src/Libs/` (the example apps included) imports it.
 - **The Rust core ships inside the package.** The built core for Android (four processor types) and iOS (device and simulator) and the classes of its certificate verifier are in the package, so a consumer needs no Rust toolchain and declares no Maven repository. The Expo config plugin no longer edits the root `build.gradle`. With no `config` the provider now runs the core.
 - **A secret of each start (option on, no `urlKeyExtractor`).** The proxy address holds a 128-bit secret and the core answers 403, before any fetch or read, to a request without exactly that secret. An address built by hand from `getServerState().port` is refused; use `cacheManager.reverseProxyURL`, which gained an optional third parameter, the secret. A restart makes a new secret; the cached file keeps its name.
 - **Private origins are refused.** The core answers 403 to an origin that is a private, loopback, link-local or carrier address, `localhost`, a name whose lookup gives one, or a redirect to one.

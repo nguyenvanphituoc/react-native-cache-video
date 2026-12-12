@@ -74,6 +74,7 @@ options were removed and are refused with `OPTION_REMOVED` unless `legacyJsProxy
 | `urlKeyExtractor` | `keyRules` and `cacheManager.explainKey(url)` |
 | `onAccess` | `cache.onAccessBatch` (counts of reads, in batches) |
 | `onEvict` | the `eviction` event of `logging.onLog` |
+| `HttpProxy`, `CacheVideoHttpProxy` (exports of the raw native module) | `CacheManagerProvider`, `useProxyCacheManager()` and `useAsyncCache()`; `BridgeServer` is still exported |
 | `FreePolicy`, `LFUPolicy`, `LFUSizePolicy` as `cachePolicy` | `cache.maxVideos` or `cache.maxBytes`. On a provider with no `config` the three are still read and mapped for you; any other policy class is refused with `OPTION_REMOVED` |
 
 **Provider default.** A provider with no `config` runs the Rust core. `rustPlayback` given explicitly keeps its older behaviour (see [Legacy modes](#legacy-modes-deprecated)).

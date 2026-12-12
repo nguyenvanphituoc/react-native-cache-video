@@ -37,7 +37,7 @@
     "example": "yarn workspace react-native-cache-video-example",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint \"**/*.{js,ts,tsx}\"",
+    "lint": "eslint \"**/*.{js,ts,tsx}\" && node scripts/lint/native-seam.mjs",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build lib plugin/build",
     "build:plugin": "tsc --project plugin/tsconfig.json",
     "prepare": "bob build && yarn build:plugin",

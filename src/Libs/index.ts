@@ -1,3 +1,4 @@
 export * from '../Libs/session';
 export * from '../Libs/fileSystem';
-export * from '../Libs/httpProxy';
+// `HttpProxy` and `CacheVideoHttpProxy` (the raw native seam) are internal.
+export { BridgeServer } from '../Libs/httpProxy';
