@@ -95,6 +95,15 @@ export interface VerifiedWriteRepo {
 // `registerPrefetchedPlaylist` stops at whichever members are present.
 export interface HlsRegistryAwareDelegate {
   onCachingPlaylistSource?: (forKey: string, data: any, folder: string) => void;
+  // Only while the core's index owns the folder (there is no `memoryCache`
+  // then): list a verified file under the video of the url, and mark that
+  // video in use (or end one mark) while it is downloaded.
+  registerIndexedFile?: (
+    ownerUrl: string,
+    path: string,
+    bytes?: number
+  ) => Promise<void>;
+  holdIndexed?: (ownerUrl: string, inUse: boolean) => void;
   memoryCache?: {
     get(key: string): CacheEntry | undefined;
     put(key: string, value: CacheEntry): void;
@@ -581,7 +590,7 @@ export class PrefetchWindow {
         return { url, status: 'cancelled', segmentsIngested: ingested };
       }
 
-      const success = await this.ingestSegment(fileUrl, ownerKey);
+      const success = await this.ingestSegment(fileUrl, ownerKey, url);
       if (!success) {
         // step 5: stop after the current in-flight segment settles, do not
         // start the next one.
@@ -759,12 +768,22 @@ export class PrefetchWindow {
   // path `CacheKeyPolicy.filePathFor` derives for it, so a later real
   // segment request through `addSegmentHandler`'s disk-first branch is
   // served as a cache hit with no re-download.
-  private async ingestSegment(url: string, ownerKey: string): Promise<boolean> {
+  private async ingestSegment(
+    url: string,
+    ownerKey: string,
+    // the playlist url of the video: the owner of the file in the core's index
+    ownerUrl?: string
+  ): Promise<boolean> {
     const key = CacheKeyPolicy.keyFor(url);
     const generation = getGeneration(key);
+    const delegate = this.getDelegate?.();
     this.markPrefetch(url, true);
     // the owner is marked too, so it is not evicted before it lists the segment
     setDownloading(ownerKey, true);
+    // and with the core's index owning the folder, the index is told so
+    if (ownerUrl !== undefined) {
+      delegate?.holdIndexed?.(ownerUrl, true);
+    }
     try {
       const { tempPath, contentLength, status } =
         await this.cacheFileRepo.writeTemp(url, key);
@@ -785,6 +804,14 @@ export class PrefetchWindow {
       // arbitrarily large — plain number addition, no bitwise/Int32 path).
       if (promoted !== null) {
         this.registerSegmentUnderOwner(ownerKey, promoted, contentLength ?? 0);
+        if (ownerUrl !== undefined) {
+          // called before the release below, which the core takes in order
+          delegate?.registerIndexedFile?.(
+            ownerUrl,
+            promoted,
+            contentLength ?? undefined
+          );
+        }
       }
       return true;
     } catch (error) {
@@ -792,6 +819,9 @@ export class PrefetchWindow {
       // segment was in flight) — stop cleanly, never throw past this point.
       return false;
     } finally {
+      if (ownerUrl !== undefined) {
+        delegate?.holdIndexed?.(ownerUrl, false);
+      }
       setDownloading(ownerKey, false);
       this.markPrefetch(url, false);
     }

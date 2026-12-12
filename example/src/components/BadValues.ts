@@ -1,6 +1,7 @@
 // The probe of `scripts/acceptance/rust-bad-values.sh`: it calls the native
-// methods of the Rust core with each argument in turn null and of a wrong type,
-// and says how each call ended. It starts when the app is launched with
+// methods of the Rust core with each argument in turn null, of a wrong type and
+// missing (with every argument after it), and with no argument at all, and says
+// how each call ended. It starts when the app is launched with
 // `-RNCV_BAD_VALUES 1` (iOS) or opened with `rncv://bad-values` (Android).
 
 import {
@@ -24,7 +25,12 @@ export async function badValuesRequested(): Promise<boolean> {
   return url?.startsWith('rncv://bad-values') === true;
 }
 
-type Method = 'rustStart' | 'rustServe' | 'rustCancel' | 'rustSaveTotals';
+type Method =
+  | 'rustStart'
+  | 'rustServe'
+  | 'rustCancel'
+  | 'rustSaveTotals'
+  | 'rustSecret';
 type Core = TurboModule & Record<Method, (...values: unknown[]) => unknown>;
 
 // [name, a good value, a value of a wrong type]
@@ -44,6 +50,7 @@ const METHODS: [Method, Argument[]][] = [
     ],
   ],
   ['rustSaveTotals', [folder, ['totals', '1\trncv-none.ts\n', 5]]],
+  ['rustSecret', []],
 ];
 
 const sleep = (ms: number) =>
@@ -75,12 +82,20 @@ export async function callWithBadValues(
 ): Promise<void> {
   const core = TurboModuleRegistry.getEnforcing<Core>('CacheVideoHttpProxy');
   for (const [method, args] of METHODS) {
+    // no argument at all
+    const none = await outcomeOf(() => core[method]());
+    await sleep(SETTLE_MS);
+    await report({ call: `${method}.none`, outcome: none });
     for (const [index, [name, , wrong]] of args.entries()) {
       for (const [kind, bad] of [
         ['null', null],
         ['wrong-type', wrong],
+        ['missing', undefined],
       ] as const) {
-        const values = args.map(([, good], at) => (at === index ? bad : good));
+        const given = kind === 'missing' ? index : args.length;
+        const values = args
+          .map(([, good], at) => (at === index ? bad : good))
+          .slice(0, given);
         const outcome = await outcomeOf(() => core[method](...values));
         await sleep(SETTLE_MS);
         await report({ call: `${method}.${name}.${kind}`, outcome });

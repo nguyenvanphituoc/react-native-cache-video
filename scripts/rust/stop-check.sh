@@ -240,7 +240,7 @@ JS
 
 cert_ios() {
   local udid product bundle pid
-  bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
     die build BUILD_FAILED "the Rust core for iOS does not build (see rust-build.log)"
   # a booted iPhone, else the first one this machine has
   udid="${RNCV_IOS_UDID:-$({ xcrun simctl list devices booted; xcrun simctl list devices available; } |
@@ -270,7 +270,7 @@ cert_ios() {
 cert_android() {
   local serial apk="$REPO/example/android/app/build/outputs/apk/release/app-release.apk"
   local package=com.cachevideoexample
-  bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
     die build BUILD_FAILED "the Rust core for Android does not build (see rust-build.log)"
   android_app_build example arm64-v8a "$EVIDENCE/build.log" ||
     die build BUILD_FAILED "the Android Release build failed (see build.log)"

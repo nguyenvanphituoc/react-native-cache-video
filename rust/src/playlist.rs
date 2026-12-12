@@ -1,18 +1,22 @@
 //! Playlists. The file on disk holds the origin's own text, so it fits any
-//! port; addresses are rewritten each time it is served.
+//! port and secret; addresses are rewritten each time it is served.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use hyper::body::Bytes;
 use hyper::header::{CONTENT_TYPE, RANGE};
 use hyper::{HeaderMap, Method, Response, StatusCode};
 
 use crate::cache_name::{self, Address};
 use crate::download::{self, Answered};
+use crate::origin::OriginError;
 use crate::registry::Writing;
 use crate::server::{self, Body, Core};
 
 const PLAYLIST_TYPE: &str = "application/vnd.apple.mpegurl";
+/// A playlist is held whole to be rewritten, so it has a limit of its own.
+const PLAYLIST_LIMIT: usize = 8 * 1024 * 1024;
 
 /// One address of a playlist: the line or attribute as written, and the
 /// origin address it stands for.
@@ -113,7 +117,7 @@ pub(crate) async fn answer(
     let failure = match core.origin.request(Method::GET, address, headers).await {
         Ok(answer) if answer.status().is_success() => {
             let answered = Answered::of(&answer);
-            match answer.bytes().await {
+            match whole_body(answer).await {
                 Ok(body) => {
                     let Some(text) = playlist_text(&body) else {
                         return unchanged(&answered, body);
@@ -127,7 +131,7 @@ pub(crate) async fn answer(
                     }
                     return rewritten(core, text, base, writing.as_ref());
                 }
-                Err(_) => server::text(StatusCode::BAD_GATEWAY, "rncv-core: origin cut off"),
+                Err(failure) => failure,
             }
         }
         Ok(answer) => server::origin_error(answer.status()),
@@ -151,6 +155,30 @@ pub(crate) async fn answer(
     }
 }
 
+/// The body of a playlist answer, or why there is none.
+async fn whole_body(mut answer: reqwest::Response) -> Result<Bytes, Response<Body>> {
+    let announced = answer.content_length().unwrap_or(0);
+    if announced > PLAYLIST_LIMIT as u64 {
+        return Err(server::refused(OriginError::TooLarge));
+    }
+    let mut body = Vec::with_capacity(announced as usize);
+    loop {
+        match answer.chunk().await {
+            Ok(Some(chunk)) if body.len() + chunk.len() <= PLAYLIST_LIMIT => {
+                body.extend_from_slice(&chunk)
+            }
+            Ok(Some(_)) => return Err(server::refused(OriginError::TooLarge)),
+            Ok(None) => return Ok(body.into()),
+            Err(_) => {
+                return Err(server::text(
+                    StatusCode::BAD_GATEWAY,
+                    "rncv-core: origin cut off",
+                ))
+            }
+        }
+    }
+}
+
 fn playlist_text(body: &[u8]) -> Option<&str> {
     let text = std::str::from_utf8(body).ok()?;
     text.trim_start_matches('\u{feff}')
@@ -159,7 +187,7 @@ fn playlist_text(body: &[u8]) -> Option<&str> {
 }
 
 /// A successful answer that is no playlist is passed on as it is.
-fn unchanged(answered: &Answered, body: hyper::body::Bytes) -> Response<Body> {
+fn unchanged(answered: &Answered, body: Bytes) -> Response<Body> {
     let mut response = server::full(body);
     *response.status_mut() = answered.status;
     if let Some(kind) = &answered.content_type {
@@ -170,7 +198,8 @@ fn unchanged(answered: &Answered, body: hyper::body::Bytes) -> Response<Body> {
 
 fn rewritten(core: &Core, text: &str, base: &Address, writing: Option<&Writing>) -> Response<Body> {
     let mut found = Vec::new();
-    let body = rewrite_collecting(text, base, core.port, &mut found);
+    let server = (core.port, core.secret.as_deref());
+    let body = rewrite_collecting(text, base, server, &mut found);
     if let Some(cache) = &core.cache {
         let fmp4 = text.lines().any(|line| line.starts_with("#EXT-X-MAP:"));
         core.names.learn(&found, base, &cache.denylist, fmp4);
@@ -206,10 +235,13 @@ fn listed(core: &Core, found: &[Found], cache: &server::Cache) -> Vec<String> {
 /// Points every address of the playlist at the server on `port`. Only
 /// addresses change: segment lines, and `URI` attributes of tags.
 pub fn rewrite(text: &str, base: &Address, port: u16) -> String {
-    rewrite_collecting(text, base, port, &mut Vec::new())
+    rewrite_collecting(text, base, (port, None), &mut Vec::new())
 }
 
-fn rewrite_collecting(text: &str, base: &Address, port: u16, found: &mut Vec<Found>) -> String {
+/// The port of the server and, when it is guarded, its secret.
+type Proxy<'a> = (u16, Option<&'a str>);
+
+fn rewrite_collecting(text: &str, base: &Address, server: Proxy, found: &mut Vec<Found>) -> String {
     let lines: Vec<String> = text
         .split('\n')
         .map(|line| {
@@ -220,9 +252,9 @@ fn rewrite_collecting(text: &str, base: &Address, port: u16, found: &mut Vec<Fou
             let rewritten = if line.trim().is_empty() {
                 None
             } else if line.starts_with('#') {
-                Some(rewrite_attributes(line, base, port, found))
+                Some(rewrite_attributes(line, base, server, found))
             } else {
-                proxied(line.trim(), base, port, found)
+                proxied(line.trim(), base, server, found)
             };
             format!("{}{end}", rewritten.as_deref().unwrap_or(line))
         })
@@ -230,7 +262,7 @@ fn rewrite_collecting(text: &str, base: &Address, port: u16, found: &mut Vec<Fou
     lines.join("\n")
 }
 
-fn rewrite_attributes(line: &str, base: &Address, port: u16, found: &mut Vec<Found>) -> String {
+fn rewrite_attributes(line: &str, base: &Address, server: Proxy, found: &mut Vec<Found>) -> String {
     let Some(colon) = line.find(':') else {
         return line.to_string();
     };
@@ -247,7 +279,7 @@ fn rewrite_attributes(line: &str, base: &Address, port: u16, found: &mut Vec<Fou
                     break;
                 };
                 if name == "URI" {
-                    if let Some(address) = proxied(&quoted[..length], base, port, found) {
+                    if let Some(address) = proxied(&quoted[..length], base, server, found) {
                         output.push_str(&line[copied..value + 1]);
                         output.push_str(&address);
                         copied = value + 1 + length;
@@ -268,18 +300,23 @@ fn rewrite_attributes(line: &str, base: &Address, port: u16, found: &mut Vec<Fou
 
 /// The address the player is given for `reference`, in the form of the
 /// JavaScript proxy. `None` leaves the reference as it is (another scheme).
-fn proxied(reference: &str, base: &Address, port: u16, found: &mut Vec<Found>) -> Option<String> {
+fn proxied(
+    reference: &str,
+    base: &Address,
+    (port, secret): Proxy,
+    found: &mut Vec<Found>,
+) -> Option<String> {
     let address = absolute(reference, base)?;
     let path = cache_name::parse(&address)?.path;
-    let origin: String = reqwest::Url::parse_with_params(
-        "http://127.0.0.1",
-        [(server::ORIGIN_PARAMETER, address.as_str())],
-    )
-    .ok()?
-    .query()?
-    .to_string();
+    let parameters = [(server::ORIGIN_PARAMETER, address.as_str())]
+        .into_iter()
+        .chain(secret.map(|secret| (server::SECRET_PARAMETER, secret)));
+    let query = reqwest::Url::parse_with_params("http://127.0.0.1", parameters)
+        .ok()?
+        .query()?
+        .to_string();
     found.push((reference.to_string(), address));
-    Some(format!("http://127.0.0.1:{port}{path}?{origin}"))
+    Some(format!("http://127.0.0.1:{port}{path}?{query}"))
 }
 
 fn absolute(reference: &str, base: &Address) -> Option<String> {

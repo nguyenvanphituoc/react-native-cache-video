@@ -46,18 +46,22 @@ export interface Spec extends TurboModule {
   // port. While the caching server of `rustServe` runs, it stays and its port
   // is resolved. Rejects (code RUST_START_FAILED) for a value that is not a
   // port, when the port cannot be bound, and in an app built without the core.
-  // A request names its origin the same way as for the JavaScript proxy; see
-  // rust/src/server.rs.
+  // A request names its origin the same way as for the JavaScript proxy and
+  // carries the secret of `rustSecret`; see rust/src/server.rs.
   rustStart(port: number): Promise<number>;
   // Starts the Rust core's caching server, replacing any running one, and
   // resolves or rejects as `rustStart` does. `cacheFolder` is an absolute path;
   // `denylist` names the query parameters that are not part of a cache key, one
-  // per line, each line ended.
+  // per line, each line ended. That server makes a new secret at each start and
+  // answers 403 to a request whose `__rncv_secret` parameter is not it.
   rustServe(
     port: number,
     cacheFolder: string,
     denylist: string
   ): Promise<number>;
+  // Resolves with the secret of the running Rust core server. Rejects (code
+  // RUST_CALL_FAILED) when none runs, and in an app built without the core.
+  rustSecret(): Promise<string>;
   // Stops the Rust core's server, if one runs.
   rustStop(): void;
   // What the caching server did since the last call, as the JSON
@@ -73,6 +77,42 @@ export interface Spec extends TurboModule {
   // Hands the core the length of the whole resource for parts kept earlier in
   // `cacheFolder`: one "<total>\t<file name>\n" per part.
   rustSaveTotals(cacheFolder: string, totals: string): void;
+  // The core's cache index (rust/include/rncv_core.h, "The cache index"). It
+  // decides what a cache folder keeps only when the app opens it; a video is
+  // owned by the name of its main file. The two platforms answer the same.
+  //
+  // Opens the index of `folder` (absolute) with a policy (0 free, 1 count of
+  // videos, 2 bytes) and its `capacity`, or with `owned` false closes any and
+  // makes none. Resolves with the JSON {"code":0,"notices":[…]}, or
+  // {"code":<negative>,"error":"<name>"} when no index runs (bad-limit,
+  // unwritable, bad-argument). Rejects (code RUST_CALL_FAILED) when the core
+  // cannot answer, and in an app built without it.
+  rustIndexStart(
+    folder: string,
+    policy: number,
+    capacity: number,
+    owned: boolean
+  ): Promise<string>;
+  // Lists files JavaScript verified under `owner`: one
+  // "<bytes>\t<total or empty>\t<file name>\n" per file. Resolves with how many
+  // were indexed, or a negative code (-3: no index runs). Rejects as above.
+  rustIndexRegister(owner: string, files: string): Promise<number>;
+  // Marks `owner` in use until as many `rustIndexRelease` calls were made.
+  rustIndexMark(owner: string): void;
+  rustIndexRelease(owner: string): void;
+  // Takes `owner` out of the index and deletes its files; resolves with the
+  // JSON array of the names deleted. Rejects (RUST_CALL_FAILED) when no index
+  // runs. `rustIndexClear` does so for every video.
+  rustIndexRemove(owner: string): Promise<string>;
+  rustIndexClear(): Promise<string>;
+  // Changes the capacity of the running index. Resolves with 0, or a negative
+  // code (-3: no index, -4: not a whole number above zero).
+  rustIndexSetLimit(capacity: number): Promise<number>;
+  // {"policy":…,"capacity":N,"entries":N,"files":N,"bytes":N}. Rejects when no
+  // index runs.
+  rustIndexStatus(): Promise<string>;
+  // Writes the index once more and closes it.
+  rustIndexStop(): void;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('CacheVideoHttpProxy');

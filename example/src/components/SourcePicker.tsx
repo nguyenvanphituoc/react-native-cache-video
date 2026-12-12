@@ -69,7 +69,10 @@ type Answer = { status: number; reason: string };
 
 async function askCore(uri: string): Promise<Answer> {
   try {
-    const response = await fetch(reverseProxyURL(uri, await startCore()));
+    const port = await startCore();
+    // read each time: another start of the core makes another secret
+    const secret = await core?.rustSecret();
+    const response = await fetch(reverseProxyURL(uri, port, secret));
     // an error answer of the core says why in its body
     const reason = response.ok ? '' : await response.text();
     return { status: response.status, reason };

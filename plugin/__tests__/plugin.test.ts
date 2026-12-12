@@ -156,58 +156,20 @@ describe('withRnCacheVideo — Android network security config', () => {
   });
 });
 
-const runProjectBuildGradleMod = async (
-  contents: string,
-  language = 'groovy'
-): Promise<string> => {
-  const config = withRnCacheVideo(baseConfig()) as any;
-  const result = await config.mods.android.projectBuildGradle({
-    ...config,
-    modResults: { language, contents },
-    modRequest: {},
-  });
-  return result.modResults.contents;
-};
-
-describe('withRnCacheVideo — certificate verifier repository', () => {
-  const ROOT_GRADLE = 'apply plugin: "com.facebook.react.rootproject"\n';
-
-  it('declares the repository beside the library, for the rustls group only', async () => {
-    const contents = await runProjectBuildGradleMod(ROOT_GRADLE);
-    expect(contents.startsWith(ROOT_GRADLE)).toBe(true);
-    expect(contents).toContain('allprojects {');
-    expect(contents).toContain(
-      "rootProject.findProject(':react-native-cache-video')"
-    );
-    expect(contents).toContain(
-      "new File(rncv.projectDir, '../rust/dist/android/maven')"
-    );
-    expect(contents).toContain("content { includeGroup 'rustls' }");
+describe('withRnCacheVideo — certificate verifier', () => {
+  it('leaves the root build.gradle alone: no repository to declare', () => {
+    const config = withRnCacheVideo(baseConfig()) as any;
+    expect(config.mods.android.projectBuildGradle).toBeUndefined();
   });
 
-  it('points where the library build puts the repository', async () => {
+  it('is found by the library build as a jar beside the core', async () => {
     const gradle = await fs.readFile(
       path.join(__dirname, '..', '..', 'android', 'build.gradle'),
       'utf8'
     );
     expect(gradle).toContain('file("../rust/dist/android")');
-    expect(gradle).toContain('new File(rustDist, "maven")');
-  });
-
-  it('is idempotent', async () => {
-    const once = await runProjectBuildGradleMod(ROOT_GRADLE);
-    expect(await runProjectBuildGradleMod(once)).toBe(once);
-  });
-
-  it('leaves a Kotlin build script alone and says what to add', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await runProjectBuildGradleMod('plugins {}\n', 'kt')).toBe(
-      'plugins {}\n'
-    );
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('rust/dist/android/maven')
-    );
-    warn.mockRestore();
+    expect(gradle).toContain('files(new File(rustDist, "verifier.jar"))');
+    expect(gradle).not.toContain('maven {');
   });
 });
 

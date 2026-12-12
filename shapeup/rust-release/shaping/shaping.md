@@ -1,8 +1,8 @@
 ---
 shaping: true
 feature: "[[rust-release]]"
-status: draft
-appetite: ~4 weeks (proposed)
+status: shaped
+appetite: ~4 weeks
 ---
 
 # Rust release (Rust programme, pitch 3) — Shaping
@@ -12,7 +12,8 @@ appetite: ~4 weeks (proposed)
 > REQ-046 to REQ-049 and REQ-051 of a feature breakdown kept outside the repository (text not seen here);
 > `docs/baseline/rust-go-no-go.md`; `docs/baseline/rust-proxy-foundation-baseline.md`; the Security
 > section of `README.md`; `.github/workflows/publish.yml`.
-> Drafted 2026-12-10. Appetite, requirements and shape are proposals: the maintainer has not confirmed them.
+> Drafted 2026-12-10. Bet by the maintainer on 2026-12-12, with testing on virtual devices only (see
+> "At betting").
 
 ## Entry condition
 
@@ -27,7 +28,7 @@ or read a cached video. Nobody has measured whether the new proxy is better than
 
 ## Appetite
 
-~4 weeks, with phones and a tester available from the first day. Rough split: 1 week packaging,
+~4 weeks. Rough split: 1 week packaging,
 1 week protection and publishing, 1 week phones and security test, 1 week fixes and release.
 
 ## Requirements
@@ -35,13 +36,25 @@ or read a cached video. Nobody has measured whether the new proxy is better than
 - R0: Another app on the same device cannot use the proxy to fetch an address or read a cached video.
 - R1: A consumer installs the package and builds with no Rust toolchain, in a React Native CLI app and an Expo app, on iOS and Android.
 - R2: Release builds of both host apps play from the core on both platforms, with Android code minification on, on the oldest supported and the newest system.
-- R3: Playback, seeking and refusal of a bad certificate are observed on a real iPhone and a mid-range Android phone.
-- R4: A security test by someone other than the author is recorded, each finding fixed or accepted in writing.
-- R5: A comparison with the current JavaScript proxy is recorded on both phones: time to first byte, JavaScript memory while scrolling, peak memory on 1080p HLS, cache hit rate, start time.
+- R3: Playback, seeking and refusal of a bad certificate are observed on an iOS simulator and an Android emulator.
+- R4: A security test by an agent that did not write the code is recorded, each finding fixed or accepted in writing. It is not recorded as a test by an independent person.
+- R5: A comparison with the current JavaScript proxy is recorded on the iOS simulator and the Android emulator, labelled as virtual-device figures: time to first byte, JavaScript memory while scrolling, peak memory on 1080p HLS, cache hit rate, start time.
 - R6: The published binaries are built by continuous integration from the release tag.
 - R7: The version number and release notes state every behaviour change, and the Security section matches what ships.
 - R8: A request for a private or loopback origin is refused.
 - R9: The core limits response size, open connections and waiting time.
+
+## At betting (2026-12-12)
+
+The maintainer's instruction: test on virtual devices only; real phones are not needed yet.
+
+- R3 and R5 are on virtual devices. A real iPhone and a real Android phone are cut and remain open.
+- R4 had no tester named. An agent that did not write the code is a proposal, which the maintainer can
+  overrule; a test by a person remains open.
+- R2: a system version with no virtual device on the build machine is reported not accepted, with the reason.
+- R6 and A6 are prepared only. Merging into the main branch, tagging, creating a release and publishing to
+  npm are not part of the build: each waits for the maintainer.
+- The items under "Carried from pitch 2" are in scope.
 
 ## Rabbit Holes
 
@@ -99,17 +112,11 @@ Answered by the maintainer on 2026-12-10 by taking the proposals:
 | D4 | Which numbers are good enough? | At least no worse than the current proxy on each of the five. |
 | D5 | Which phones? | One iPhone and one mid-range Android. |
 
-Still open, and needed before betting:
-
-| ID | Question | Why it blocks |
-|----|----------|---------------|
-| D3 | Who runs the security test? | R4 asks for someone other than the author. |
-| D5 | When are the two phones available? | Without them this pitch cannot finish. |
+D3 and the phone date were open at drafting; "At betting" answers them for this pitch.
 
 ## Carried from pitch 2
 
-Found while `rust-playback` was built (`shapeup/rust-playback/REPORT.md`). Not yet written into the
-requirements or parts above.
+Found while `rust-playback` was built (`shapeup/rust-playback/REPORT.md`).
 
 - Android revocation for certificates with a revocation list only: the gap was rejected, and the core now
   fetches the list and refuses when it cannot (`rust/README.md`). For the security test: a revoked
@@ -124,4 +131,4 @@ requirements or parts above.
 
 ## Unknowns → Spike Needed?
 
-None. The open items are decisions and equipment.
+None.

@@ -256,11 +256,35 @@ RCT_EXPORT_METHOD(cancelDownload: (NSString *) requestId
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)selector {
     if (selector == @selector(rustStart:resolve:reject:) ||
         selector == @selector(rustServe:cacheFolder:denylist:resolve:reject:) ||
-        selector == @selector(rustCancel:listed:resolve:reject:)) {
+        selector == @selector(rustCancel:listed:resolve:reject:) ||
+        selector == @selector(rustIndexStart:policy:capacity:owned:resolve:reject:) ||
+        selector == @selector(rustIndexSetLimit:resolve:reject:)) {
         Method method = class_getInstanceMethod([self class], selector);
         return [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
     }
     return [super methodSignatureForSelector:selector];
+}
+
+// A call with fewer arguments than the method takes puts the promise's two
+// blocks into the first free argument slots, so `reject` is nil and calling it
+// ends the app. `slots` holds every argument of the method in order, a nil as
+// NSNull; when `reject` is nil the promise is rejected through the last block
+// among them, the real `reject`, and YES is returned: the method does no more.
+static BOOL RNCVRejectedForFewArguments(RCTPromiseRejectBlock reject, NSArray *slots) {
+    if (reject != nil) {
+        return NO;
+    }
+    Class block = NSClassFromString(@"NSBlock");
+    id last = nil;
+    for (id slot in slots) {
+        if ([slot isKindOfClass:block]) {
+            last = slot;
+        }
+    }
+    if (last != nil) {
+        ((RCTPromiseRejectBlock)last)(@"RUST_CALL_FAILED", @"too few arguments", nil);
+    }
+    return YES;
 }
 
 #ifdef RNCV_HAS_RUST_CORE
@@ -271,6 +295,16 @@ static BOOL RNCVIsBool(id value) {
 // NULL for anything but a string; the core refuses it.
 static const char *RNCVText(id value) {
     return [value isKindOfClass:[NSString class]] ? [(NSString *)value UTF8String] : NULL;
+}
+
+// A number that is not a boolean; NaN passes, the core refuses it.
+static BOOL RNCVIsNumber(id value) {
+    return [value isKindOfClass:[NSNumber class]] && !RNCVIsBool(value);
+}
+
+// Settles with the number of a call that returns a code, negative or not.
+static void RNCVSettleCode(int32_t code, RCTPromiseResolveBlock resolve) {
+    resolve(@(code));
 }
 
 // Written so that NaN is refused as well.
@@ -314,6 +348,9 @@ RCT_EXPORT_METHOD(rustStart: (id) port
                   resolve: (RCTPromiseResolveBlock) resolve
                   reject: (RCTPromiseRejectBlock) reject)
 {
+    if (RNCVRejectedForFewArguments(reject, @[port ?: NSNull.null, (id)resolve ?: NSNull.null])) {
+        return;
+    }
 #ifdef RNCV_HAS_RUST_CORE
     if (!RNCVIsPort(port)) {
         reject(@"RUST_START_FAILED", @"not a port", nil);
@@ -331,15 +368,29 @@ RCT_EXPORT_METHOD(rustServe: (id) port
                   resolve: (RCTPromiseResolveBlock) resolve
                   reject: (RCTPromiseRejectBlock) reject)
 {
+    if (RNCVRejectedForFewArguments(reject, @[port ?: NSNull.null, cacheFolder ?: NSNull.null,
+                                              denylist ?: NSNull.null, (id)resolve ?: NSNull.null])) {
+        return;
+    }
 #ifdef RNCV_HAS_RUST_CORE
     if (!RNCVIsPort(port)) {
         reject(@"RUST_START_FAILED", @"not a port", nil);
         return;
     }
-    RNCVSettleStart(rncv_core_serve([(NSNumber *)port intValue], RNCVText(cacheFolder), RNCVText(denylist)),
+    RNCVSettleStart(rncv_core_serve_guarded([(NSNumber *)port intValue], RNCVText(cacheFolder), RNCVText(denylist)),
                     resolve, reject);
 #else
     reject(@"RUST_START_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustSecret: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    RNCVSettleCall(rncv_core_secret(), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
 #endif
 }
 
@@ -365,6 +416,10 @@ RCT_EXPORT_METHOD(rustCancel: (id) playlistFile
                   resolve: (RCTPromiseResolveBlock) resolve
                   reject: (RCTPromiseRejectBlock) reject)
 {
+    if (RNCVRejectedForFewArguments(reject, @[playlistFile ?: NSNull.null, listed ?: NSNull.null,
+                                              (id)resolve ?: NSNull.null])) {
+        return;
+    }
 #ifdef RNCV_HAS_RUST_CORE
     if (!RNCVIsBool(listed)) {
         reject(@"RUST_CALL_FAILED", @"listed must be a boolean", nil);
@@ -381,6 +436,140 @@ RCT_EXPORT_METHOD(rustSaveTotals: (id) cacheFolder
 {
 #ifdef RNCV_HAS_RUST_CORE
     rncv_core_save_totals(RNCVText(cacheFolder), RNCVText(totals));
+#endif
+}
+
+// The cache index: the rncv_core_index_* calls of rncv_core.h. A call that
+// takes a promise rejects for too few arguments before it uses any.
+RCT_EXPORT_METHOD(rustIndexStart: (id) folder
+                  policy: (id) policy
+                  capacity: (id) capacity
+                  owned: (id) owned
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+    if (RNCVRejectedForFewArguments(reject, @[folder ?: NSNull.null, policy ?: NSNull.null,
+                                              capacity ?: NSNull.null, owned ?: NSNull.null,
+                                              (id)resolve ?: NSNull.null])) {
+        return;
+    }
+#ifdef RNCV_HAS_RUST_CORE
+    if (!RNCVIsNumber(policy) || !RNCVIsNumber(capacity) || !RNCVIsBool(owned)) {
+        reject(@"RUST_CALL_FAILED", @"policy and capacity must be numbers and owned a boolean", nil);
+        return;
+    }
+    double kind = [(NSNumber *)policy doubleValue];
+    if (kind < 0 || kind > 2 || kind != (int32_t)kind) {
+        reject(@"RUST_CALL_FAILED", @"not a policy", nil);
+        return;
+    }
+    RNCVSettleCall(rncv_core_index_start(RNCVText(folder), (int32_t)kind,
+                                         [(NSNumber *)capacity doubleValue],
+                                         [(NSNumber *)owned boolValue] ? 1 : 0),
+                   resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexRegister: (id) owner
+                  files: (id) files
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+    if (RNCVRejectedForFewArguments(reject, @[owner ?: NSNull.null, files ?: NSNull.null,
+                                              (id)resolve ?: NSNull.null])) {
+        return;
+    }
+#ifdef RNCV_HAS_RUST_CORE
+    if (RNCVText(owner) == NULL || RNCVText(files) == NULL) {
+        reject(@"RUST_CALL_FAILED", @"owner and files must be strings", nil);
+        return;
+    }
+    RNCVSettleCode(rncv_core_index_register(RNCVText(owner), RNCVText(files)), resolve);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexMark: (id) owner)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    if (RNCVText(owner) != NULL) {
+        rncv_core_index_mark(RNCVText(owner));
+    }
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexRelease: (id) owner)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    if (RNCVText(owner) != NULL) {
+        rncv_core_index_release(RNCVText(owner));
+    }
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexRemove: (id) owner
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+    if (RNCVRejectedForFewArguments(reject, @[owner ?: NSNull.null, (id)resolve ?: NSNull.null])) {
+        return;
+    }
+#ifdef RNCV_HAS_RUST_CORE
+    if (RNCVText(owner) == NULL) {
+        reject(@"RUST_CALL_FAILED", @"owner must be a string", nil);
+        return;
+    }
+    RNCVSettleCall(rncv_core_index_remove(RNCVText(owner)), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexClear: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    RNCVSettleCall(rncv_core_index_clear(), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexSetLimit: (id) capacity
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+    if (RNCVRejectedForFewArguments(reject, @[capacity ?: NSNull.null, (id)resolve ?: NSNull.null])) {
+        return;
+    }
+#ifdef RNCV_HAS_RUST_CORE
+    if (!RNCVIsNumber(capacity)) {
+        reject(@"RUST_CALL_FAILED", @"capacity must be a number", nil);
+        return;
+    }
+    RNCVSettleCode(rncv_core_index_set_limit([(NSNumber *)capacity doubleValue]), resolve);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexStatus: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    RNCVSettleCall(rncv_core_index_status(), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
+RCT_EXPORT_METHOD(rustIndexStop)
+{
+#ifdef RNCV_HAS_RUST_CORE
+    rncv_core_index_stop();
 #endif
 }
 

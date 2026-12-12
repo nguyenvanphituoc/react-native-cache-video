@@ -5,8 +5,10 @@
 #   rust-bad-values.sh android|ios
 #
 # The app drives itself (see example/src/components/BadValues.ts) and reports
-# every call to the test origin. It holds only when every call reported and
-# ended in an error (a call without a promise: returned or threw), the core
+# every call to the test origin: each argument null, of a wrong type and missing,
+# and each method with no argument. It holds only when every call reported and
+# ended in an error (a call without a promise: returned or threw; `rustSecret`,
+# which takes no argument, may also answer), the core
 # still served afterwards, the app is alive and there is no new crash. The
 # android run also runs the core's fault tests, which cover the C entry points.
 #
@@ -124,19 +126,22 @@ const methods = {
   rustServe: ['port', 'cacheFolder', 'denylist'],
   rustCancel: ['playlistFile', 'listed'],
   rustSaveTotals: ['cacheFolder', 'totals'],
+  rustSecret: [],
 };
 for (const [method, args] of Object.entries(methods)) {
   // without a promise there is nothing to reject
   const allowed = method === 'rustSaveTotals' ? ['returned', 'threw'] : ['rejected', 'threw'];
-  for (const arg of args) {
-    for (const kind of ['null', 'wrong-type']) {
-      const call = `${method}.${arg}.${kind}`;
-      const outcome = reports.find((report) => report.call === call)?.outcome;
-      check(
-        outcome ? `${call} ${outcome}` : call,
-        !outcome ? 'no report' : allowed.includes(outcome) ? '' : `expected ${allowed.join(' or ')}`
-      );
-    }
+  const calls = [
+    // a method that takes no argument is answered when called with none
+    [`${method}.none`, args.length ? allowed : [...allowed, 'resolved']],
+    ...args.flatMap((arg) => ['null', 'wrong-type', 'missing'].map((kind) => [`${method}.${arg}.${kind}`, allowed])),
+  ];
+  for (const [call, allowed] of calls) {
+    const outcome = reports.find((report) => report.call === call)?.outcome;
+    check(
+      outcome ? `${call} ${outcome}` : call,
+      !outcome ? 'no report' : allowed.includes(outcome) ? '' : `expected ${allowed.join(' or ')}`
+    );
   }
 }
 
@@ -169,9 +174,12 @@ JS
 
 run_ios() {
   local udid product bundle exe pid since crashes
-  bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
     not_run "the Rust core for iOS does not build (see rust-build.log)"
-  udid="$(ios_device)" || not_run "no iOS simulator could be booted"
+  # a booted iPhone, else the first one this machine has
+  udid="${RNCV_IOS_UDID:-$({ xcrun simctl list devices booted; xcrun simctl list devices available; } |
+    grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')}"
+  udid="$(RNCV_IOS_UDID="$udid" ios_device)" || not_run "no iOS simulator could be booted"
   ios_app_build example iphonesimulator with "$EVIDENCE/build.log" ||
     not_run "the iOS Release build failed (see build.log)"
   product="$(ios_app_product example iphonesimulator with)"
@@ -226,7 +234,7 @@ run_android() {
     tail -20 "$EVIDENCE/faults.log"
     fail faults CORE_FAULTS "cargo test --test faults failed (see faults.log)"
   fi
-  bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
     not_run "the Rust core for Android does not build (see rust-build.log)"
   android_app_build example arm64-v8a "$EVIDENCE/build.log" ||
     not_run "the Android Release build failed (see build.log)"

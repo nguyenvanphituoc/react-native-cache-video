@@ -11,6 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::index::{Hold, Index, NewFile};
+
 #[derive(Default)]
 pub struct Journal(Mutex<State>);
 
@@ -21,6 +23,10 @@ struct State {
     current: String,
     /// Reports not yet taken, each with the video it is about.
     reports: Vec<(String, String)>,
+    /// The index that decides eviction for the folder, when the app asked for
+    /// one. Then the files and playlists written here are registered in it
+    /// and not reported to the app.
+    index: Option<Arc<Index>>,
 }
 
 #[derive(Default)]
@@ -43,6 +49,8 @@ pub(crate) struct Writing {
     video: String,
     /// `Video::cancelled` at the start; `None` when it may not write at all.
     since: Option<u64>,
+    /// The video is in use in the index while this request runs.
+    held: Option<(Arc<Index>, String)>,
 }
 
 impl State {
@@ -60,6 +68,17 @@ impl State {
         if video.is_empty() {
             return;
         }
+        if let Some(index) = &self.index {
+            index.register(
+                video,
+                &[NewFile {
+                    name: file,
+                    bytes,
+                    total,
+                }],
+            );
+            return;
+        }
         let mut json = format!(
             "{{\"kind\":\"file\",\"owner\":{},\"file\":{},\"bytes\":{bytes}",
             quoted(video),
@@ -73,6 +92,19 @@ impl State {
     }
 
     fn playlist_report(&mut self, video: &str, status: &str, bytes: Option<u64>) {
+        if let (Some(index), Some(bytes)) = (&self.index, bytes) {
+            // The playlist file is the video's first file, and serving it is a
+            // use of the video.
+            index.register(
+                video,
+                &[NewFile {
+                    name: video,
+                    bytes,
+                    total: None,
+                }],
+            );
+            index.access(video);
+        }
         let mut json = format!(
             "{{\"kind\":\"playlist\",\"file\":{},\"status\":\"{status}\"",
             quoted(video)
@@ -97,10 +129,16 @@ impl Journal {
         let video = state.videos.entry(name.to_string()).or_default();
         video.blocked = false;
         video.running += 1;
+        let since = Some(video.cancelled);
+        let held = state.index.as_ref().map(|index| {
+            index.mark(name);
+            (Arc::clone(index), name.to_string())
+        });
         Writing {
             journal: Arc::clone(self),
             video: name.to_string(),
-            since: Some(video.cancelled),
+            since,
+            held,
         }
     }
 
@@ -114,16 +152,33 @@ impl Journal {
         if since.is_some() {
             video.files.insert(file.to_string());
         }
+        let held = state
+            .index
+            .as_ref()
+            .filter(|_| !name.is_empty())
+            .map(|index| {
+                index.mark(&name);
+                (Arc::clone(index), name.clone())
+            });
         Writing {
             journal: Arc::clone(self),
             video: name,
             since,
+            held,
         }
     }
 
     /// A file served from disk, which the index may not list yet.
     pub(crate) fn found(&self, file: &str, bytes: u64, total: Option<u64>) {
         let mut state = self.lock();
+        // A file the index lists keeps its video; only a stranger is taken in.
+        if state
+            .index
+            .as_ref()
+            .is_some_and(|index| index.owner_of(file).is_some())
+        {
+            return;
+        }
         let name = state.current.clone();
         let video = state.videos.entry(name.clone()).or_default();
         if !video.blocked {
@@ -137,6 +192,15 @@ impl Journal {
     /// video. When this returns nothing more of them reaches the disk. Gives
     /// the files named for them, as a JSON array.
     pub fn cancel(&self, name: &str, listed: bool) -> String {
+        array(
+            self.cancel_names(name, listed)
+                .iter()
+                .map(|file| quoted(file)),
+        )
+    }
+
+    /// As `cancel`, with the file names themselves.
+    pub(crate) fn cancel_names(&self, name: &str, listed: bool) -> BTreeSet<String> {
         let mut state = self.lock();
         let mut videos = BTreeSet::new();
         if name.is_empty() {
@@ -159,7 +223,27 @@ impl Journal {
             files.extend(video.files.iter().cloned());
         }
         state.reports.retain(|(video, _)| !videos.contains(video));
-        array(files.iter().map(|file| quoted(file)))
+        files
+    }
+
+    /// Gives the reports of `index` to the poll, and registers what this
+    /// journal sees written in it; `None` stops that.
+    pub fn attach(&self, index: Option<Arc<Index>>) {
+        self.lock().index = index;
+    }
+
+    /// The video stays in use until the value is dropped: for a file served
+    /// from disk, the video that lists it, else the one served last.
+    pub(crate) fn hold_file(self: &Arc<Self>, file: &str) -> Option<Hold> {
+        let (index, owner) = {
+            let state = self.lock();
+            let index = Arc::clone(state.index.as_ref()?);
+            let owner = index
+                .owner_of(file)
+                .unwrap_or_else(|| state.current.clone());
+            (index, owner)
+        };
+        (!owner.is_empty()).then(|| index.hold(&owner))
     }
 
     /// The reports since the last call, and the videos something is being
@@ -172,8 +256,14 @@ impl Journal {
             !name.is_empty() && (video.running > 0 || video.listed.iter().any(|n| running(n)))
         });
         let busy = array(busy.map(|(name, _)| quoted(name)));
-        let reports = std::mem::take(&mut state.reports);
-        let reports = array(reports.into_iter().map(|(_, json)| json));
+        let mut reports: Vec<String> = std::mem::take(&mut state.reports)
+            .into_iter()
+            .map(|(_, json)| json)
+            .collect();
+        if let Some(index) = &state.index {
+            reports.extend(index.take_reports());
+        }
+        let reports = array(reports.into_iter());
         format!("{{\"port\":{port},\"busy\":{busy},\"reports\":{reports}}}")
     }
 }
@@ -244,15 +334,19 @@ impl Drop for Writing {
         if let Some(video) = self.journal.lock().videos.get_mut(&self.video) {
             video.running = video.running.saturating_sub(1);
         }
+        // After the journal is let go: the release may evict, which takes time.
+        if let Some((index, owner)) = self.held.take() {
+            index.release(&owner);
+        }
     }
 }
 
-fn array(items: impl Iterator<Item = String>) -> String {
+pub(crate) fn array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(","))
 }
 
 /// A JSON string.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut json = String::from("\"");
     for c in text.chars() {
         match c {

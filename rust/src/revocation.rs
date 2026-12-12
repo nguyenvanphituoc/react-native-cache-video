@@ -281,11 +281,13 @@ fn fetch(address: &str) -> io::Result<Vec<u8>> {
     let mut stream = TcpStream::connect_timeout(server, left()?)?;
     stream.set_write_timeout(Some(left()?))?;
     let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
-    write!(
-        stream,
+    // In one write: a server may answer and close after its first read, and
+    // what then still arrives resets the connection.
+    let request = format!(
         "GET {}{query} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n",
         url.path()
-    )?;
+    );
+    stream.write_all(request.as_bytes())?;
     let mut answer = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
     loop {

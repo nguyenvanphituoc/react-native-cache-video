@@ -192,8 +192,13 @@ fn list_server(list: Vec<u8>) -> (String, Arc<AtomicUsize>) {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            let mut head = [0u8; 4096];
-            let _ = stream.read(&mut head).unwrap();
+            // the whole head: closing with some of it unread resets the answer
+            let mut head = Vec::new();
+            let mut byte = [0u8];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
             count.fetch_add(1, Ordering::SeqCst);
             write!(
                 stream,

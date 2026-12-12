@@ -117,7 +117,10 @@ describe('rustPlayback', () => {
     expect(denylist).toBe('Expires\nSignature\nKey-Pair-Id\nPolicy\ntoken\n');
     expect(jsStart).not.toHaveBeenCalled();
     expect(manager.serverState).toEqual({ status: 'ready', port });
-    expect(manager.reverseProxyURL(VIDEO)).toBe(reverseProxyURL(VIDEO, port));
+    const secret = await NativeProxyMock.rustSecret();
+    expect(manager.reverseProxyURL(VIDEO)).toBe(
+      reverseProxyURL(VIDEO, port, secret)
+    );
     expect(NativeProxyMock.__contractViolations).toEqual([]);
   });
 

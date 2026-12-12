@@ -84,8 +84,9 @@ dependencies {
   testImplementation "org.json:json:20231013"
 }
 
-// The Rust core is packaged only when `scripts/rust/build.sh android` has run.
-// Without it the library still builds and `rustStart` rejects.
+// The Rust core is packaged only when `scripts/rust/build.sh android` has run
+// (the published package holds it). Without it the library still builds and
+// `rustStart` rejects.
 def rustDist = file("../rust/dist/android")
 android.sourceSets.main.jniLibs.srcDir(new File(rustDist, "jniLibs"))
 // Merge the native libraries in full each time. Both host apps share this
@@ -96,17 +97,11 @@ tasks.configureEach { task ->
     task.outputs.upToDateWhen { false }
   }
 }
-if (new File(rustDist, "maven").isDirectory()) {
-  // The certificate verifier's Kotlin component. The app has to declare this
-  // repository too: the Expo config plugin does it, see example/android.
-  repositories {
-    maven {
-      url = new File(rustDist, "maven")
-      content { includeGroup "rustls" }
-    }
-  }
+if (new File(rustDist, "verifier.jar").isFile()) {
+  // The certificate verifier's Kotlin classes, as a jar beside the core: no
+  // Maven repository to declare, in a React Native CLI app or an Expo one.
   dependencies {
-    implementation "rustls:rustls-platform-verifier:0.1.1"
+    implementation files(new File(rustDist, "verifier.jar"))
   }
 }
 

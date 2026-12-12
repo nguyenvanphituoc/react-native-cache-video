@@ -13,6 +13,12 @@
 #
 # RNCV_RUN_CORE=0 runs a cell with the option off. It must end in FAIL.
 #
+# The test origin is on 127.0.0.1, which the shipped core refuses, so the cell
+# builds a check core with the loopback allowance (RNCV_LOCAL_ORIGINS=1). The
+# Android Release build has minification on: the shrinker must leave the core
+# working (example/ through its own build file, example-expo/ through the
+# Gradle property set below).
+#
 # Run one cell at a time. Evidence: artifacts/acceptance/<run id>/.
 # Exit 0: the cell holds. Exit 1: it does not. Exit 2: it could not be run.
 set -uo pipefail
@@ -392,7 +398,7 @@ check_cached() {
 
 run_ios() {
   local udid product bundle exe pid since container crashes
-  bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" ios >"$EVIDENCE/rust-build.log" 2>&1 ||
     die build BUILD_FAILED "the Rust core for iOS does not build (see rust-build.log)"
   # a booted iPhone, else the first one this machine has
   udid="${RNCV_IOS_UDID:-$({ xcrun simctl list devices booted; xcrun simctl list devices available; } |
@@ -450,15 +456,27 @@ run_ios() {
 # --- Android --------------------------------------------------------------------
 
 run_android() {
-  local droid="$REPO/$APP/android" apk serial package pid now
+  local droid="$REPO/$APP/android" apk serial package pid now properties
   apk="$droid/app/build/outputs/apk/release/app-release.apk"
-  bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
+  RNCV_LOCAL_ORIGINS=1 bash "$REPO/scripts/rust/build.sh" android >"$EVIDENCE/rust-build.log" 2>&1 ||
     die build BUILD_FAILED "the Rust core for Android does not build (see rust-build.log)"
   if [ "$APP" = example-expo ]; then
     expo_prebuild android || die build BUILD_FAILED "expo prebuild for Android failed"
   fi
+  if [ "$APP" = example-expo ]; then
+    # a generated project: minification is its Gradle property
+    properties="$droid/gradle.properties"
+    grep -q '^android.enableMinifyInReleaseBuilds=' "$properties" ||
+      printf '\nandroid.enableMinifyInReleaseBuilds=true\n' >>"$properties"
+    sed -i '' 's/^android.enableMinifyInReleaseBuilds=.*/android.enableMinifyInReleaseBuilds=true/' "$properties"
+  fi
+  rm -f "$droid/app/build/outputs/mapping/release/mapping.txt"
   android_app_build "$APP" arm64-v8a "$EVIDENCE/build.log" ||
     die build BUILD_FAILED "the Android Release build of $APP failed (see build.log)"
+  # minification on: R8 writes the map of the names it changed
+  [ -s "$droid/app/build/outputs/mapping/release/mapping.txt" ] ||
+    die build NOT_MINIFIED "the Release build of $APP was not minified (no mapping.txt)"
+  pass "build: minification is on (mapping.txt)"
   # not `grep -q`: it closes the pipe early, and pipefail then reports unzip
   unzip -l "$apk" | grep 'lib/arm64-v8a/librncv_core\.so' >/dev/null ||
     die build BUILD_FAILED "the APK does not hold the core"

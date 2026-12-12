@@ -1,7 +1,7 @@
 ---
 shaping: true
 feature: "[[rust-release]]"
-status: draft
+status: shaped
 ---
 
 # Rust release — Breadboard
@@ -10,7 +10,7 @@ status: draft
 
 | ID | Place | Description |
 |----|-------|-------------|
-| P1 | Host app | Both host apps, on simulators, emulators and phones |
+| P1 | Host app | Both host apps, on simulators and emulators |
 | P2 | Library | JavaScript and Rust core |
 | P3 | Release pipeline | Continuous integration and the npm package |
 | P4 | Fresh consumer app | A new app that installs the packed package |
@@ -35,7 +35,7 @@ status: draft
 | N3 | P3 | Build the iOS framework and Android libraries from the tag | → S2 | — |
 | N4 | P4 | Podspec, Gradle and Expo plugin pick up the prebuilt binaries | → S2 | → U3 |
 | N5 | P3 | Pack check and publish | → N3 | → U4 |
-| N6 | P1 | Timing, memory, hit rate and start time on a phone | → S3 | → U2 |
+| N6 | P1 | Timing, memory, hit rate and start time on a virtual device | → S3 | → U2 |
 
 ## Data Stores
 
@@ -79,10 +79,10 @@ flowchart LR
 | V2 | Install without Rust | A2 | U3, N4 | A fresh React Native CLI app and a fresh Expo app install the packed file and play |
 | V3 | Build from the tag | A3 | U4, N3, N5 | A dry-run publish builds every binary and lists the package contents |
 | V4 | Limits and default | A4 | N2 | A private origin and an over-limit request are refused; both apps still play with the option on and off |
-| V5 | Matrix and phones | A5 | U1, U2, N6 | Release runs recorded, phones included |
+| V5 | Matrix | A5 | U1, U2, N6 | Release runs recorded on virtual devices |
 | V6 | Security and comparison | A5 | U5, S3 | Findings closed or accepted; comparison table filled |
-| V7 | Release | A6 | U4, U5 | The version on npm matches the tag and notes |
+| V7 | Release preparation | A6 | U4, U5 | Version, notes and README are ready; nothing is published |
 
 ## Build notes
 
-- Compare on the same phones with the option off and on.
+- Compare on the same virtual devices with the option off and on.

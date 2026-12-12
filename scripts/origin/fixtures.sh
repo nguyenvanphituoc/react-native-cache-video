@@ -5,6 +5,7 @@
 #   master.m3u8           a master playlist over ts/
 #   fmp4/index.m3u8       fMP4 segments with an EXT-X-MAP file
 #   byterange/index.m3u8  EXT-X-BYTERANGE over one file
+#   hd/index.m3u8         10 seconds of 1080p MPEG-TS (the comparison's memory run)
 #   video.mp4             a plain MP4
 #   tls/cert.pem key.pem  a self-signed certificate for 127.0.0.1 and localhost
 #
@@ -16,7 +17,7 @@ set -euo pipefail
 OUT="$(cd "$(dirname "$0")" && pwd)/.fixtures"
 export PATH="$PATH:/opt/homebrew/bin"
 
-if [ -f "$OUT/.complete" ] && [ "${1:-}" != --force ]; then
+if [ -f "$OUT/.complete" ] && [ -f "$OUT/hd/index.m3u8" ] && [ "${1:-}" != --force ]; then
   exit 0
 fi
 for tool in ffmpeg openssl; do
@@ -24,7 +25,7 @@ for tool in ffmpeg openssl; do
 done
 
 rm -rf "$OUT"
-mkdir -p "$OUT/ts" "$OUT/fmp4" "$OUT/byterange" "$OUT/tls"
+mkdir -p "$OUT/ts" "$OUT/fmp4" "$OUT/byterange" "$OUT/tls" "$OUT/hd"
 
 encode() { ffmpeg -hide_banner -loglevel error -nostdin "$@"; }
 
@@ -43,6 +44,14 @@ encode "${hls[@]}" -hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 \
   -hls_segment_filename "$OUT/fmp4/seg%03d.m4s" "$OUT/fmp4/index.m3u8"
 encode "${hls[@]}" -hls_flags single_file \
   -hls_segment_filename "$OUT/byterange/media.ts" "$OUT/byterange/index.m3u8"
+
+# 10 seconds at 1080p, for the memory of playing a large video.
+encode \
+  -f lavfi -i "testsrc2=size=1920x1080:rate=30:duration=10" \
+  -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 5000k \
+  -g 60 -keyint_min 60 -sc_threshold 0 -an \
+  -f hls -hls_time 2 -hls_playlist_type vod \
+  -hls_segment_filename "$OUT/hd/seg%03d.ts" "$OUT/hd/index.m3u8"
 
 cat >"$OUT/master.m3u8" <<'M3U8'
 #EXTM3U

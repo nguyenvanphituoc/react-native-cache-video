@@ -40,7 +40,8 @@ pub extern "system" fn Java_com_cachevideo_RustCore_init<'local>(
     }
 }
 
-/// Returns the port of the loopback server, or a negative code.
+/// Starts a server that keeps nothing and answers only requests that carry its
+/// secret. Returns its port, or a negative code.
 #[no_mangle]
 pub extern "system" fn Java_com_cachevideo_RustCore_start<'local>(
     _env: JNIEnv<'local>,
@@ -50,7 +51,8 @@ pub extern "system" fn Java_com_cachevideo_RustCore_start<'local>(
     crate::start(port)
 }
 
-/// Starts the caching server. Returns its port, or a negative code.
+/// Starts the app's caching server, which answers only requests that carry its
+/// secret. Returns its port, or a negative code.
 #[no_mangle]
 pub extern "system" fn Java_com_cachevideo_RustCore_serve<'local>(
     mut env: JNIEnv<'local>,
@@ -61,7 +63,7 @@ pub extern "system" fn Java_com_cachevideo_RustCore_serve<'local>(
 ) -> jint {
     let mut text = |value: &JString| env.get_string(value).ok().map(String::from);
     match (text(&cache_folder), text(&denylist)) {
-        (Some(folder), Some(denylist)) => crate::serve(port, &folder, &denylist),
+        (Some(folder), Some(denylist)) => crate::serve(port, &folder, &denylist, true),
         _ => {
             let _ = env.exception_clear();
             crate::INVALID_ARGUMENT
@@ -97,6 +99,15 @@ pub extern "system" fn Java_com_cachevideo_RustCore_poll<'local>(
     given(&mut env, crate::poll())
 }
 
+/// The secret of the running guarded server; null when none runs.
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_secret<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) -> jstring {
+    given(&mut env, crate::secret())
+}
+
 /// Cancels the writes for a video; the files named for it as a JSON array.
 #[no_mangle]
 pub extern "system" fn Java_com_cachevideo_RustCore_cancel<'local>(
@@ -124,6 +135,114 @@ pub extern "system" fn Java_com_cachevideo_RustCore_saveTotals<'local>(
             let _ = env.exception_clear();
         }
     }
+}
+
+/// The index calls of `RustCore`; each is the `rncv_core_index_*` call of the C
+/// header of the same name, with the same results.
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexStart<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    folder: JString<'local>,
+    policy: jint,
+    capacity: f64,
+    owned: jboolean,
+) -> jstring {
+    let folder = env.get_string(&folder).ok().map(String::from);
+    let answer =
+        folder.map(|folder| crate::index_start(&folder, policy, capacity, owned != JNI_FALSE));
+    given(&mut env, answer)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexRegister<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    owner: JString<'local>,
+    files: JString<'local>,
+) -> jint {
+    let mut text = |value: &JString| env.get_string(value).ok().map(String::from);
+    match (text(&owner), text(&files)) {
+        (Some(owner), Some(files)) => crate::index_register(&owner, &files),
+        _ => {
+            let _ = env.exception_clear();
+            crate::INVALID_ARGUMENT
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexMark<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    owner: JString<'local>,
+) {
+    match env.get_string(&owner).ok().map(String::from) {
+        Some(owner) => crate::index_mark(&owner),
+        None => {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexRelease<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    owner: JString<'local>,
+) {
+    match env.get_string(&owner).ok().map(String::from) {
+        Some(owner) => crate::index_release(&owner),
+        None => {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexRemove<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    owner: JString<'local>,
+) -> jstring {
+    let owner = env.get_string(&owner).ok().map(String::from);
+    given(
+        &mut env,
+        owner.and_then(|owner| crate::index_remove(&owner)),
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexClear<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) -> jstring {
+    given(&mut env, crate::index_clear())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexSetLimit<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    capacity: f64,
+) -> jint {
+    crate::index_set_limit(capacity)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexStatus<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) -> jstring {
+    given(&mut env, crate::index_status())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_indexStop<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) {
+    crate::index_stop();
 }
 
 /// Orders parameters by name as `localeCompare` does on Android: with the

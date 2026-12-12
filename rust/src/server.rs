@@ -1,6 +1,10 @@
 //! The loopback server. A request names its origin address in the
 //! `__hls_origin_url` parameter, the same form the JavaScript proxy uses.
 //! Playlists go to `playlist`, everything else to `download`.
+//!
+//! A guarded server also makes a secret at each start and refuses a request
+//! whose `__rncv_secret` parameter is not it, so that another app on the device
+//! cannot use the server. The secret is never logged.
 
 use std::convert::Infallible;
 use std::error::Error;
@@ -42,6 +46,7 @@ use crate::playlist;
 use crate::registry::Journal;
 
 pub(crate) const ORIGIN_PARAMETER: &str = "__hls_origin_url";
+pub(crate) const SECRET_PARAMETER: &str = "__rncv_secret";
 pub(crate) const ORIGIN_ERROR: &str = "rncv-core: origin answered with an error";
 const MAX_CONNECTIONS: usize = 64;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -50,7 +55,7 @@ const MAX_HEAD: usize = 32 * 1024;
 /// How long a stopping server lets answers be written before it cuts them.
 const STOP_GRACE: Duration = Duration::from_millis(250);
 
-type BoxError = Box<dyn Error + Send + Sync>;
+pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
 pub(crate) type Body = UnsyncBoxBody<Bytes, BoxError>;
 pub(crate) type Chunk = Result<Bytes, BoxError>;
 
@@ -67,6 +72,8 @@ pub(crate) struct Core {
     /// Without it nothing is read from or written to disk.
     pub cache: Option<Cache>,
     pub port: u16,
+    /// What every request must carry, when the server is guarded.
+    pub secret: Option<String>,
     pub flights: Flights,
     pub names: playlist::Names,
     pub journal: Arc<Journal>,
@@ -76,6 +83,7 @@ pub(crate) struct Core {
 pub struct Server {
     port: u16,
     caching: bool,
+    secret: Option<String>,
     journal: Arc<Journal>,
     accepting: JoinHandle<()>,
     stop: watch::Sender<bool>,
@@ -87,24 +95,37 @@ pub struct Server {
 impl Server {
     /// Listens on `127.0.0.1` and keeps nothing. Port 0 takes any free port.
     pub fn start(port: u16, origin: Origin) -> io::Result<Self> {
-        Self::listen(port, origin, None, Arc::default())
+        Self::listen(port, origin, None, Arc::default(), None)
+    }
+
+    /// As `start`, answering only requests that carry the new `secret`.
+    pub(crate) fn start_guarded(port: u16, origin: Origin) -> io::Result<Self> {
+        Self::listen(port, origin, None, Arc::default(), Some(new_secret()?))
     }
 
     /// As `start`, with a cache folder.
     pub fn caching(port: u16, origin: Origin, cache: Cache) -> io::Result<Self> {
-        Self::journaled(port, origin, cache, Arc::default())
+        Self::journaled(port, origin, cache, Arc::default(), false)
     }
 
-    /// As `caching`, writing its reports to `journal`, which may be older than
-    /// the server.
+    /// As `caching`, answering only requests that carry the new `secret`. Fails
+    /// when no secret can be made.
+    pub fn guarded(port: u16, origin: Origin, cache: Cache) -> io::Result<Self> {
+        Self::journaled(port, origin, cache, Arc::default(), true)
+    }
+
+    /// As `caching` or `guarded`, writing its reports to `journal`, which may be
+    /// older than the server.
     pub(crate) fn journaled(
         port: u16,
         origin: Origin,
         cache: Cache,
         journal: Arc<Journal>,
+        guarded: bool,
     ) -> io::Result<Self> {
+        let secret = guarded.then(new_secret).transpose()?;
         download::prepare(&cache.folder);
-        Self::listen(port, origin, Some(cache), journal)
+        Self::listen(port, origin, Some(cache), journal, secret)
     }
 
     fn listen(
@@ -112,6 +133,7 @@ impl Server {
         origin: Origin,
         cache: Option<Cache>,
         journal: Arc<Journal>,
+        secret: Option<String>,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
@@ -130,6 +152,7 @@ impl Server {
             origin,
             cache,
             port,
+            secret: secret.clone(),
             flights: Flights::default(),
             names: playlist::Names::default(),
             journal: Arc::clone(&journal),
@@ -141,6 +164,7 @@ impl Server {
         Ok(Self {
             port,
             caching,
+            secret,
             journal,
             accepting,
             stop,
@@ -166,6 +190,25 @@ impl Server {
     pub fn is_caching(&self) -> bool {
         self.caching
     }
+
+    /// What the proxy address must carry; `None` for a server that is not
+    /// guarded.
+    pub fn secret(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+}
+
+/// 128 bits of the system's secure random source, as hex.
+fn new_secret() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    // As in `origin`: the other provider is far larger.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    provider
+        .secure_random
+        .fill(&mut bytes)
+        .map_err(|_| io::Error::other("no secure random bytes"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 impl Drop for Server {
@@ -290,6 +333,12 @@ async fn respond(
 }
 
 async fn answer(core: Arc<Core>, request: Request<Incoming>, id: u64) -> Response<Body> {
+    // Before anything else: a stranger learns and causes nothing.
+    if let Some(secret) = &core.secret {
+        if !carries(request.uri(), secret) {
+            return text(StatusCode::FORBIDDEN, "rncv-core: secret refused");
+        }
+    }
     let method = request.method().clone();
     if method != Method::GET && method != Method::HEAD {
         let mut response = text(StatusCode::METHOD_NOT_ALLOWED, "");
@@ -323,13 +372,34 @@ async fn answer(core: Arc<Core>, request: Request<Incoming>, id: u64) -> Respons
 
 /// The origin parameter, percent-decoded once.
 fn origin_address(target: &hyper::Uri) -> Option<String> {
-    let target = target.path_and_query()?.as_str();
-    let url = Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
-    let address = url
-        .query_pairs()
-        .find(|(name, _)| name == ORIGIN_PARAMETER)
-        .map(|(_, value)| value.into_owned());
-    address
+    parameter(target, ORIGIN_PARAMETER).into_iter().next()
+}
+
+/// Every value of the query parameter `name`, percent-decoded once.
+fn parameter(target: &hyper::Uri, name: &str) -> Vec<String> {
+    let url = target
+        .path_and_query()
+        .and_then(|target| Url::parse(&format!("http://127.0.0.1{}", target.as_str())).ok());
+    url.map_or_else(Vec::new, |url| {
+        url.query_pairs()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+            .collect()
+    })
+}
+
+/// `true` when the request names `secret` once and nothing else as the secret.
+/// The comparison takes the same time wherever the first difference is.
+fn carries(target: &hyper::Uri, secret: &str) -> bool {
+    let [given] = &parameter(target, SECRET_PARAMETER)[..] else {
+        return false;
+    };
+    given.len() == secret.len()
+        && given
+            .bytes()
+            .zip(secret.bytes())
+            .fold(0, |differences, (a, b)| differences | (a ^ b))
+            == 0
 }
 
 /// The player's headers for the origin: none that belongs to the connection
@@ -370,10 +440,10 @@ fn forwarded(player: &HeaderMap) -> HeaderMap {
 }
 
 pub(crate) fn status_of(error: &OriginError) -> StatusCode {
-    if *error == OriginError::BadAddress {
-        StatusCode::BAD_REQUEST
-    } else {
-        StatusCode::BAD_GATEWAY
+    match error {
+        OriginError::BadAddress => StatusCode::BAD_REQUEST,
+        OriginError::PrivateAddress => StatusCode::FORBIDDEN,
+        _ => StatusCode::BAD_GATEWAY,
     }
 }
 
@@ -398,10 +468,6 @@ pub(crate) fn full(body: Bytes) -> Response<Body> {
             .map_err(|never| match never {})
             .boxed_unsync(),
     )
-}
-
-pub(crate) fn streamed(body: reqwest::Body) -> Response<Body> {
-    Response::new(body.map_err(Into::into).boxed_unsync())
 }
 
 pub(crate) fn set(response: &mut Response<Body>, name: HeaderName, value: &'static str) {

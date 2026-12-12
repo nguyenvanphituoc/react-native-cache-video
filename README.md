@@ -13,6 +13,67 @@ Support cache video type when playing in Video component
 > 0.5.0 draft because `Content-Range` could not be returned; the native bridge now carries
 > response headers, so it is complete.
 
+## Which modes have the Rust core's cache index
+
+**The cache index of the Rust core covers one of four modes.** The core keeps the one record of what
+is cached, and evicts, only with `rustPlayback` on, no `urlKeyExtractor` and one of the built-in
+policies (`FreePolicy`, `LFUPolicy`, `LFUSizePolicy`). The other three modes keep the JavaScript
+registry, with today's failure modes: the default proxy (`rustPlayback` off), a custom
+`MemoryCachePolicyInterface` or `MemoryCacheDelegate`, and `rustPlayback` on with a `urlKeyExtractor`.
+In those three the registry is written only when the server stops, so a crash loses it, and eviction
+waits while JavaScript is busy. The core never writes the old registry file (`react-native-cache-video`
+in the cache folder): it is left untouched, so turning the option off again gives the JavaScript
+registry as it was, reconciled with the files on disk.
+
+In the index mode (and only there):
+
+- The core writes the index atomically (a temporary file, then a rename), so a process killed in the
+  middle of a download leaves no half-written index; the next start removes the part file and lists
+  the files that are on disk.
+- The count limit of `LFUPolicy` and the size limit of `LFUSizePolicy` are applied by the core, also
+  while JavaScript is busy or paused. A video that is being played or downloaded is not evicted; it is
+  evicted once it is free if the cache is still over its limit.
+- The first start carries the old JavaScript registry over once, with the byte-range totals, so no
+  cached video is downloaded again. The old file is not read a second time, so a video you removed
+  does not come back.
+- MP4 and prefetch files that JavaScript downloads are registered with the index after a verified
+  write and are evicted with the rest.
+- If the core cannot start the index (a cache folder that cannot be written), that start uses the
+  JavaScript registry and says so; there are never two evictors. Which owner a start chose is sent as
+  the `RNCV_CACHE_INDEX_NOTICE` event (`{code: 'index-mode', detail: 'core-index' | 'js-registry'}`).
+- `removeCachedVideo` and `clearCache` reject with `error.code` `CACHE_INDEX_UNAVAILABLE` while the
+  index is stopped (the server is stopped, for example in the background); they never wipe the folder.
+
+**Known gaps of the index mode:**
+
+- An MP4 that your app plays straight from its local path (`getCachedFileAsync`) is not counted as an
+  access, because the core cannot tell. HLS and everything the core serves is counted.
+- `getCachedFile()` returns `undefined` in the index mode, because there is no JavaScript registry to
+  ask; `getCachedFileAsync()` answers from the disk as before.
+- No proxy emits the `HIT` status today (`CacheStatus` names it); `MISS` and `STALE-FALLBACK` are
+  emitted as before.
+- Loose files (cached files no index lists, adopted at start: a lost or damaged index, or files the default
+  proxy wrote while the option was off) are never counted or evicted by an `LFUPolicy` count; only a size
+  limit, `removeCachedVideo` or `clearCache` removes them, and a size limit can still delete a loose playlist
+  or segment on its own.
+- The index is rewritten on every registration and the folder is listed each time, so its work grows with
+  the square of the number of files: about 1000 files took 0.4 s in total, 4000 files 4.6 s, 10000 files
+  26 s (a start that lowers the limit from 4000 entries to 100 took 14.8 s). Keep a cache to a few
+  thousand files.
+- `clearCache` leaves a file the index does not list (a 0-byte file, a `.part` file, an unregistered file),
+  and the unregistered one is adopted as loose at the next start. A video URL that ends in `.part` gives a
+  file name the index refuses, so that file is never counted or evicted. A path that spells the cache
+  folder differently from the start call (a symlink, `//`, `./`) is refused by `register`; the bridge
+  sends bare names, which work.
+- The release requirements REQ-021, REQ-043 and REQ-050 are text outside this repository and were
+  never compared with what was built; that comparison is owed before the package is published.
+- The open items of the Rust core release stay open: the address of a certificate's revocation list on
+  Android is not checked like other origins, the JavaScript proxy has no secret, the playlist with a
+  byte-order mark that an earlier QA hunt found is not fixed, and the publish workflow has never run.
+- Observed only in Release builds on a virtual device (an iOS simulator and an Android emulator), in
+  both example apps; the oldest supported systems (iOS 15.1, Android API 24) and real phones were not
+  run. See [`docs/baseline/rust-index-matrix.md`](docs/baseline/rust-index-matrix.md).
+
 ## Requirements
 
 **As of v0.4.0 this library is New-Architecture-only.**
@@ -86,8 +147,13 @@ respects — the plugin adds no autolinking glue.
 
 ## Security
 
-The library runs a small HTTP server inside your app, so that the video player can read through
-the cache.
+**By default there is no authentication.** The library runs a small HTTP server inside your app, so
+that the video player can read through the cache, and while it runs another app on the same device
+that finds its port can use it. The exception is the Rust core (`rustPlayback`, see
+[Rust core](#rust-core-opt-in)): when it serves, each start makes a secret and the server refuses a
+request without it. The secret applies only when the core serves: the option on and no
+`urlKeyExtractor`. The JavaScript proxy has no secret, with the option off and with a
+`urlKeyExtractor` too.
 
 **What the server does**
 
@@ -99,11 +165,28 @@ the cache.
 - A request cannot choose a path on disk: cache file names are derived by the library, and unsafe
   output from a custom `urlKeyExtractor` is hashed.
 
+**What the Rust core adds (option on, no `urlKeyExtractor`)**
+
+- **A secret of each start.** 128 bits of the system's random source. The address that
+  `cacheManager.reverseProxyURL` gives carries it, and so does every address of a playlist the core
+  rewrites. A request without it, with another one, or with two is answered 403 before anything is
+  fetched or read. An address you build by hand from the server's port is answered 403 as well; use
+  `cacheManager.reverseProxyURL`. The secret is not in `getServerState()`, not in the core's log, and
+  not in the example apps' reports. It is in the address you give the player, so do not log that.
+- **No private origins.** The core refuses (403) an origin that is a private or loopback address:
+  `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16`, `100.64.0.0/10`,
+  `0.0.0.0/8`, `localhost` and `*.localhost`, their IPv6 forms (`::1`, `fc00::/7`, `fe80::/10`, mapped
+  IPv4), a name whose lookup gives one, and a redirect to one. A name is looked up once and only the
+  public addresses it gives are connected to.
+- **Limits.** One playlist is at most 8 MiB, one file at most 2 GiB (a longer answer is refused, or cut
+  when it did not say its length), 64 connections are served at once (the next one waits for a free
+  place), and an origin that is silent for 30 s is given up on (502). The total size of the cache is
+  not the core's job: it is the `cachePolicy`'s.
+
 **What it does not protect against**
 
-- **There is no authentication.** While the server runs, another app on the same device that finds
-  the port can use it: to fetch any `http(s)` address through your app, or to read a cached video
-  whose address it knows.
+- **By default there is no authentication**, see the top of this section. A secret is not an identity
+  of an app: another app that can read your app's memory or logs has it.
 - **Cached files are not encrypted.** They sit in your app's cache folder as downloaded.
 - **A cached segment is served without asking the origin again**, so an expired or revoked signed
   URL does not remove the cached copy. Delete cached files with `clearCache`; with a
@@ -117,9 +200,45 @@ using the scheme of the video URL, so use `https` origins. The [Expo config plug
 allows cleartext traffic to loopback only. In a React Native CLI app, if a Release build blocks
 requests to `127.0.0.1`, allow cleartext for `127.0.0.1` and `localhost` only, not for all traffic.
 
-## Usage
+## Rust core (opt-in)
 
-Support play with [react-native-video](https://github.com/react-native-video/react-native-video.git)
+`rustPlayback` on `CacheManagerProvider` serves HLS from a native core written in Rust instead of the
+JavaScript proxy (`rust/README.md` says what it does and does not do):
+
+```tsx
+<CacheManagerProvider rustPlayback cachePolicy={policy}>
+```
+
+**You need no Rust toolchain.** The package holds the built core for Android (`armeabi-v7a`,
+`arm64-v8a`, `x86`, `x86_64`) and iOS (device and simulator), and the classes of the certificate
+verifier it uses. Install the package as above; nothing else is built on your machine. A download is
+about 14 MB. With the option off the JavaScript proxy runs, unchanged.
+
+Setup in a React Native CLI app, which the Expo config plugin does for an Expo app:
+
+- **Android:** a network security config that allows cleartext traffic to `127.0.0.1` and `localhost`
+  only, and `android:networkSecurityConfig="@xml/network_security_config"` on `<application>`:
+
+  ```xml
+  <network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+      <domain includeSubdomains="false">127.0.0.1</domain>
+      <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+  </network-security-config>
+  ```
+
+  No Maven repository is to be declared, and nothing in the app's Gradle files changes. With
+  minification on, the package's own rules keep what the core needs.
+- **iOS:** an App Transport Security exception with `NSExceptionAllowsInsecureHTTPLoads` for the
+  domains `127.0.0.1` and `localhost` in `Info.plist`; run `pod install`.
+
+**Upgrading from 0.5.x:** with the option on, an address from `reverseProxyURL` holds this start's
+secret and port, so an app that stored a proxy address resolves it again after each start (ask
+`reverseProxyURL` again; do not store its answer). Such an address from an earlier version is answered
+403.
+
+ [react-native-video](https://github.com/react-native-video/react-native-video.git)
 
 You can run the [example](example/) folder. It shows two cases: a single video item viewed in
 detail, and a list of videos.
@@ -382,6 +501,17 @@ sequenceDiagram
 ```
 
 ## Changelog
+
+### 0.6.0 — the Rust core ships in the package, with a secret, private-origin and size limits
+
+- The package holds the built Rust core: no Rust toolchain is needed. `rustPlayback` stays off by default.
+- With the option on, the proxy address holds a secret made at each start, the core refuses private and
+  loopback origins, and it limits playlists (8 MiB), files (2 GiB), connections (64) and silence (30 s).
+- The JavaScript proxy is unchanged and has no secret. **By default there is still no authentication.**
+- Fixes: a range with no end is never kept under the whole file's name; a Rust method called from
+  JavaScript with a missing argument no longer ends the iOS app.
+- **Upgrade note:** resolve a stored proxy address again; the publish workflow that builds the binaries
+  has never run. See `CHANGELOG.md`.
 
 ### 0.5.3 — patch: offline crash on Android, error responses no longer cached, eviction fixes
 

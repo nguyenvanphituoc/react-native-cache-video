@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.6.0
+
+Minor release. Nothing changes in your app unless it turns `rustPlayback` on, or stores a proxy address (see the upgrade note). **By default there is still no authentication:** the JavaScript proxy, which runs with the option off and with a `urlKeyExtractor`, has no secret and is unchanged.
+
+### The cache index of the Rust core
+
+**The cache index covers one of four modes.** With `rustPlayback` on, no `urlKeyExtractor` and one of the built-in policies (`FreePolicy`, `LFUPolicy`, `LFUSizePolicy`) the core keeps the index and evicts. The other three modes keep the JavaScript registry with today's failure modes (it is written only when the server stops, a crash loses it, and eviction waits while JavaScript is busy): the default proxy, a custom `MemoryCachePolicyInterface` or `MemoryCacheDelegate`, and `rustPlayback` on with a `urlKeyExtractor`. The old registry file is left untouched: the core never writes it.
+
+- **One index, written atomically, decides what is cached (index mode).** After a process killed in the middle of a download, the next start removes the part file and the index lists the files that are on disk.
+- **The count limit of `LFUPolicy` and the size limit of `LFUSizePolicy` hold while JavaScript is busy or paused (index mode).** A video being played or downloaded is not evicted.
+- **The first start carries the old registry over once**, byte-range totals included, so no cached video downloads again; a removed video does not come back.
+- **MP4 and prefetch files register with the index** after a verified write and are evicted with it. If the index cannot start, that start uses the JavaScript registry and says so (`RNCV_CACHE_INDEX_NOTICE`, `index-mode`).
+- **Known gaps:** an MP4 played straight from its local path is not counted as an access; `getCachedFile()` returns `undefined` in the index mode (`getCachedFileAsync()` answers from disk); no `HIT` status is emitted today; `removeCachedVideo` and `clearCache` reject with `CACHE_INDEX_UNAVAILABLE` while the index is stopped. Loose files (a lost or damaged index, files the default proxy wrote while the option was off) are never counted or evicted by a count limit, only by a size limit, `removeCachedVideo` or `clearCache`. Index work grows with the square of the file count (about 26 s for 10000 files), so keep a cache to a few thousand files; `clearCache` leaves unlisted files.
+- **Not compared:** REQ-021, REQ-043 and REQ-050 are text outside the repository and were never compared with what was built. The open items of the Rust core release stay open (the revocation-list address on Android, no secret on the JavaScript proxy, the playlist with a byte-order mark, the publish workflow that never ran).
+- **Observed** in Release builds of both example apps on an iOS simulator and an Android emulator; not on the oldest supported systems or on real phones (`docs/baseline/rust-index-matrix.md`).
+
+### Changes
+
+- **The Rust core ships inside the package.** The built core for Android (four processor types) and iOS (device and simulator) and the classes of its certificate verifier are in the package, so a consumer needs no Rust toolchain and declares no Maven repository. The Expo config plugin no longer edits the root `build.gradle`. `rustPlayback` is still off by default.
+- **A secret of each start (option on, no `urlKeyExtractor`).** The proxy address holds a 128-bit secret and the core answers 403, before any fetch or read, to a request without exactly that secret. An address built by hand from `getServerState().port` is refused; use `cacheManager.reverseProxyURL`, which gained an optional third parameter, the secret. A restart makes a new secret; the cached file keeps its name.
+- **Private origins are refused.** The core answers 403 to an origin that is a private, loopback, link-local or carrier address, `localhost`, a name whose lookup gives one, or a redirect to one.
+- **Limits.** One playlist: 8 MiB. One file: 2 GiB. Connections served at once: 64, the next waits. An origin silent for 30 s: 502. Total cache size is the job of `cachePolicy`, not of the core.
+- **Android Release builds with minification** keep what the core needs (`consumer-rules.pro`).
+
+### Fixes
+
+- **A range with no end is never kept under the whole file's name.** `bytes=0-`, `bytes=-500`, several ranges and unreadable ones answered 206 by the origin are passed to the player and not stored; before, the part could be kept as the file. A range with both ends is still kept as its own part.
+- **A Rust method called from JavaScript with a missing argument no longer ends the iOS app.** The promise is rejected.
+
+### Upgrade note
+
+An app that stored a proxy address resolves it again after each start: with the option on the address holds the secret and port of that start. Rebuild the app: the core and the native modules changed. The publish workflow that builds the binaries from the release tag has never run.
+
 ## 0.5.3
 
 Patch release. No code change is needed in your app, unless it handles every `CacheEntryDiscardReason` value. Rebuild the app: one fix is in native Android code (see the upgrade note).

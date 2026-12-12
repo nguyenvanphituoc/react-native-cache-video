@@ -1,16 +1,21 @@
 //! Segments and other files: served from disk, else downloaded once and passed
 //! to every waiting player as the bytes arrive. Only a complete file of a
 //! successful answer is kept, or, under its own name, the complete part that a
-//! `bytes=a-b` range asked for. A download goes on when its player leaves.
+//! `bytes=a-b` range asked for. A download goes on when its player leaves. An
+//! answer longer than the origin client's limit is refused, or cut when it did
+//! not say its length.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
 
-use hyper::body::Bytes;
+use http_body_util::{BodyExt, Limited};
+use hyper::body::{Body as HttpBody, Bytes, Frame, SizeHint};
 use hyper::header::{
     HeaderName, HeaderValue, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
     CONTENT_TYPE, RANGE, TRANSFER_ENCODING,
@@ -19,7 +24,9 @@ use hyper::{HeaderMap, Method, Response, StatusCode};
 use tokio::sync::{mpsc, watch};
 
 use crate::cache_name::{self, Part};
+use crate::index::Hold;
 use crate::log;
+use crate::origin::OriginError;
 use crate::registry::Writing;
 use crate::server::{self, Body, Core};
 
@@ -39,6 +46,11 @@ fn totals() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
 /// A part whose total is not known is served as 200.
 pub fn save_total(part_file: PathBuf, total: u64) {
     totals().insert(part_file, total);
+}
+
+/// Forgets the length of the whole resource that `part_file` kept a part of.
+pub(crate) fn forget_total(part_file: &Path) {
+    totals().remove(part_file);
 }
 
 /// What the origin said before the body.
@@ -168,6 +180,37 @@ impl Wanted {
     }
 }
 
+/// The same answer, which keeps the video in use until its body is dropped:
+/// read to the end, or the player's connection gone.
+fn held(response: Response<Body>, hold: Hold) -> Response<Body> {
+    response.map(|body| Held { body, _hold: hold }.boxed_unsync())
+}
+
+struct Held {
+    body: Body,
+    _hold: Hold,
+}
+
+impl HttpBody for Held {
+    type Data = Bytes;
+    type Error = server::BoxError;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        Pin::new(&mut self.body).poll_frame(context)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
 /// The 206 answer for the bytes `from` to `to`, read from where `file` stands.
 fn partial(file: File, from: u64, to: u64, total: u64, kind: &'static str) -> Response<Body> {
     let mut response = from_file(file, to - from + 1, kind);
@@ -252,10 +295,16 @@ pub(crate) async fn answer(
             Some(progress) => progress.clone(),
             None => {
                 if let Some(found) = wanted.on_disk(kind) {
+                    let mut hold = None;
                     if let Some(name) = name_of(&found.file) {
                         core.journal.found(name, found.bytes, found.total);
+                        hold = core.journal.hold_file(name);
                     }
-                    return found.response;
+                    // The video is in use while the file is being read out.
+                    return match hold {
+                        Some(hold) => held(found.response, hold),
+                        None => found.response,
+                    };
                 }
                 let (sender, receiver) = watch::channel(Progress::default());
                 flights.insert(wanted.file().to_path_buf(), receiver.clone());
@@ -292,8 +341,10 @@ async fn fetch(
         .origin
         .request(Method::GET, &address, headers)
         .await;
+    let limit = listed.core.origin.file_limit();
     let failure = match &answer {
-        Ok(answer) if answer.status().is_success() => None,
+        Ok(answer) if answer.status().is_success() => too_large(answer, limit)
+            .then(|| (StatusCode::BAD_GATEWAY, OriginError::TooLarge.to_string())),
         Ok(answer) => Some((answer.status(), server::ORIGIN_ERROR.to_string())),
         Err(error) => Some((server::status_of(error), error.to_string())),
     };
@@ -317,6 +368,9 @@ async fn fetch(
         match answer.chunk().await {
             Ok(Some(chunk)) => {
                 received += chunk.len() as u64;
+                if received > limit {
+                    break false;
+                }
                 if disk.as_mut().is_some_and(|f| f.write_all(&chunk).is_err()) {
                     disk = None;
                 }
@@ -467,8 +521,13 @@ async fn pass_through(
         Ok(answer) => return server::origin_error(answer.status()),
         Err(error) => return server::refused(error),
     };
+    let limit = core.origin.file_limit();
+    if too_large(&answer, limit) {
+        return server::refused(OriginError::TooLarge);
+    }
     let (head, body) = hyper::http::Response::<reqwest::Body>::from(answer).into_parts();
-    let mut response = server::streamed(body);
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let mut response = Response::new(Limited::new(body, limit).boxed_unsync());
     *response.status_mut() = head.status;
     for name in [
         CONTENT_LENGTH,
@@ -482,6 +541,14 @@ async fn pass_through(
     }
     server::set(&mut response, CONTENT_TYPE, kind);
     response
+}
+
+/// Whether the origin says its answer is longer than `limit`.
+fn too_large(answer: &reqwest::Response, limit: u64) -> bool {
+    // The header, not the body's size hint: a HEAD answer has no body.
+    let announced = answer.headers().get(CONTENT_LENGTH);
+    let announced = announced.and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    announced.is_some_and(|announced| announced > limit)
 }
 
 /// The type of a file, judged by its address and, where that says nothing, by

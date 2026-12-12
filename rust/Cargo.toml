@@ -10,6 +10,12 @@ publish = false
 # optimisation off and leaves bitcode that Apple's tools cannot read.
 crate-type = ["lib"]
 
+[features]
+# Lets the core fetch from the loopback address, for the tests and for app builds
+# that check it against a test origin. A shipped core is built without it, and
+# scripts/release/pack-check.sh refuses one that was.
+local-origins = []
+
 [dependencies]
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
@@ -28,6 +34,8 @@ jni = "0.21"
 core-foundation-sys = "0.8"
 
 [dev-dependencies]
+# The tests' origins are on the development machine.
+rncv_core = { path = ".", features = ["local-origins"] }
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 serde_json = "1"
 

@@ -134,6 +134,15 @@ impl Folder {
         cache_name::file_in(&self.0, &name)
     }
 
+    /// Writes a file of `len` bytes called `name` in the folder.
+    pub fn write(&self, name: &str, len: usize) {
+        std::fs::write(self.0.join(name), vec![b'x'; len]).unwrap();
+    }
+
+    pub fn exists(&self, name: &str) -> bool {
+        self.0.join(name).exists()
+    }
+
     /// The names of everything in the folder.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(&self.0)

@@ -62,13 +62,16 @@ export const CacheManagerProvider = ({
     // apply cache policy that implement MemoryCachePolicyInterface
 
     if (isMemoryCachePolicyInterface(cachePolicy)) {
+      // Known before the policy is: with the Rust core's index to own the
+      // folder at the start, no JavaScript registry is built (nor loaded).
+      server.rustPlayback = rustPlayback;
       server.enableMemoryCache(cachePolicy);
     }
 
     return () => {
       server.disableMemoryCache();
     };
-  }, [cacheManager, cachePolicy]);
+  }, [cacheManager, cachePolicy, rustPlayback]);
 
   useEffect(() => {
     const server = cacheManager;

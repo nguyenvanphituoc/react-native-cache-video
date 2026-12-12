@@ -620,6 +620,7 @@ dependencies = [
  "jni",
  "rcgen",
  "reqwest",
+ "rncv_core",
  "rustls",
  "rustls-platform-verifier",
  "rustls-webpki",

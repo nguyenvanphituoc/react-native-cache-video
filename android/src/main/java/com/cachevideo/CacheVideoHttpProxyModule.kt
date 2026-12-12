@@ -172,6 +172,10 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     startRustCore(port, promise) { RustCore.serve(it, cacheFolder, denylist) }
   }
 
+  override fun rustSecret(promise: Promise) {
+    callRustCore(promise) { RustCore.secret() }
+  }
+
   override fun rustStop() {
     try {
       RustCore.stop()
@@ -200,6 +204,87 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
       RustCore.saveTotals(cacheFolder, totals)
     } catch (e: LinkageError) {
       Log.w(NAME, "rustSaveTotals: the Rust core is not in this build")
+    }
+  }
+
+  // The cache index. As above, the strings are nullable so that a null from
+  // JavaScript is refused here and does not end the app, and a build without
+  // the core is a rejection (a call that returns nothing: a log line).
+  override fun rustIndexStart(folder: String?, policy: Double, capacity: Double, owned: Boolean, promise: Promise) {
+    if (folder == null) {
+      promise.reject("RUST_CALL_FAILED", "folder must be a string")
+      return
+    }
+    if (policy % 1.0 != 0.0 || policy < 0 || policy > 2) {
+      promise.reject("RUST_CALL_FAILED", "not a policy: $policy")
+      return
+    }
+    callRustCore(promise) { RustCore.indexStart(folder, policy.toInt(), capacity, owned) }
+  }
+
+  override fun rustIndexRegister(owner: String?, files: String?, promise: Promise) {
+    if (owner == null || files == null) {
+      promise.reject("RUST_CALL_FAILED", "owner and files must be strings")
+      return
+    }
+    callRustCoreCode(promise) { RustCore.indexRegister(owner, files) }
+  }
+
+  override fun rustIndexMark(owner: String?) {
+    if (owner == null) {
+      return
+    }
+    try {
+      RustCore.indexMark(owner)
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustIndexMark: the Rust core is not in this build")
+    }
+  }
+
+  override fun rustIndexRelease(owner: String?) {
+    if (owner == null) {
+      return
+    }
+    try {
+      RustCore.indexRelease(owner)
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustIndexRelease: the Rust core is not in this build")
+    }
+  }
+
+  override fun rustIndexRemove(owner: String?, promise: Promise) {
+    if (owner == null) {
+      promise.reject("RUST_CALL_FAILED", "owner must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.indexRemove(owner) }
+  }
+
+  override fun rustIndexClear(promise: Promise) {
+    callRustCore(promise) { RustCore.indexClear() }
+  }
+
+  override fun rustIndexSetLimit(capacity: Double, promise: Promise) {
+    callRustCoreCode(promise) { RustCore.indexSetLimit(capacity) }
+  }
+
+  override fun rustIndexStatus(promise: Promise) {
+    callRustCore(promise) { RustCore.indexStatus() }
+  }
+
+  override fun rustIndexStop() {
+    try {
+      RustCore.indexStop()
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustIndexStop: the Rust core is not in this build")
+    }
+  }
+
+  private fun callRustCoreCode(promise: Promise, call: () -> Int) {
+    try {
+      promise.resolve(call())
+    } catch (e: LinkageError) {
+      promise.reject("RUST_CALL_FAILED", "the Rust core is not in this build", e)
     }
   }
 
