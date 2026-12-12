@@ -64,6 +64,87 @@ function configOfPolicy(policy: MemoryCachePolicyInterface): PolicyConfig {
   return { config: {} };
 }
 
+type Handlers = {
+  chooseVictims?: NonNullable<CoreConfig['cache']>['chooseVictims'];
+  onAccessBatch?: NonNullable<CoreConfig['cache']>['onAccessBatch'];
+  onLog?: NonNullable<CoreConfig['logging']>['onLog'];
+};
+
+const handlersOf = (config: CoreConfig): Handlers => ({
+  chooseVictims: config.cache?.chooseVictims,
+  onAccessBatch: config.cache?.onAccessBatch,
+  onLog: config.logging?.onLog,
+});
+
+// A config written inline is a new object at every render. What the core needs
+// to hear again is only its data, so the data is compared by value and a change
+// of a function alone is not one: the functions the core was given call the
+// latest ones through `latest`. Returns `undefined` when the config cannot be
+// compared (the legacy engine, a removed option, a value JSON cannot hold), and
+// then the object itself is used, as before.
+function signatureOf(config: CoreConfig): string | undefined {
+  if (
+    config.legacyJsProxy ||
+    'delegate' in config ||
+    'urlKeyExtractor' in config ||
+    'onAccess' in config ||
+    'onEvict' in config
+  ) {
+    return undefined;
+  }
+  try {
+    return JSON.stringify(config, (_key, value) =>
+      typeof value === 'function' ? '[function]' : value
+    );
+  } catch (_error) {
+    return undefined;
+  }
+}
+
+function withStableHandlers(
+  config: CoreConfig,
+  latest: { current: Handlers }
+): CoreConfig {
+  const stable: CoreConfig = { ...config };
+  if (config.cache) {
+    stable.cache = { ...config.cache };
+    if (config.cache.chooseVictims) {
+      stable.cache.chooseVictims = (candidates, request) =>
+        latest.current.chooseVictims!(candidates, request);
+    }
+    if (config.cache.onAccessBatch) {
+      stable.cache.onAccessBatch = (batch) =>
+        latest.current.onAccessBatch?.(batch);
+    }
+  }
+  if (config.logging?.onLog) {
+    stable.logging = {
+      ...config.logging,
+      onLog: (event) => latest.current.onLog?.(event),
+    };
+  }
+  return stable;
+}
+
+// Told why a config was refused: the app's handler, or a warning when it gave
+// none, so a refusal is never silent.
+function reportRefusal(
+  error: Error & { code?: string },
+  handler?: (error: Error & { code: string; field?: string }) => void
+) {
+  if (handler) {
+    handler(error as Error & { code: string; field?: string });
+    return;
+  }
+  console.warn(
+    `react-native-cache-video: the configuration was refused (${
+      error.code ?? 'error'
+    }): ${
+      error.message
+    } Nothing is cached until it is fixed; pass onConfigError to handle this.`
+  );
+}
+
 export const CacheManagerProvider = ({
   cachePolicy,
   devMode = true,
@@ -110,6 +191,28 @@ export const CacheManagerProvider = ({
       config = DEFAULT_CONFIG;
     }
   }
+  // The same data gives the same object, whatever the identity of the config
+  // the parent wrote (see `signatureOf`).
+  // Mutable holders in state: the provider's tests give it two hooks only.
+  const [latestHandlers] = useState<{ current: Handlers }>(() => ({
+    current: {},
+  }));
+  const [stableConfig] = useState<{
+    current?: { signature: string; config: CoreConfig };
+  }>(() => ({}));
+  if (config !== undefined && !refusal) {
+    latestHandlers.current = handlersOf(config);
+    const signature = signatureOf(config);
+    if (signature !== undefined) {
+      if (stableConfig.current?.signature !== signature) {
+        stableConfig.current = {
+          signature,
+          config: withStableHandlers(config, latestHandlers),
+        };
+      }
+      config = stableConfig.current.config;
+    }
+  }
   // Built once, on the first render only (a lazy useState initializer).
   // `useRef(new CacheManager(...))` constructed a manager on EVERY render
   // (React discards all but the first), and each throwaway manager's
@@ -136,13 +239,13 @@ export const CacheManagerProvider = ({
     if (refusal) {
       // refused: nothing starts, and no fallback to the JavaScript proxy
       configured.done = Promise.resolve(false);
-      onConfigError?.(refusal as Error & { code: string; field?: string });
+      reportRefusal(refusal, onConfigError);
       return;
     }
     configured.done = cacheManager.configure(config).then(
       () => true,
       (error) => {
-        onConfigError?.(error);
+        reportRefusal(error, onConfigError);
         return false;
       }
     );

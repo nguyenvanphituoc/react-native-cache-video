@@ -1536,9 +1536,12 @@ export class CacheManager
       !this._handledRequests.includes(request.id)
     ) {
       this._handledRequests = [...this._handledRequests.slice(-49), request.id];
-      await answerEviction(request, config.cache.chooseVictims, (event) =>
+      // Not awaited: a policy that is slow, or never answers, must not stop the
+      // next poll. The core gives up on it after `evictionTimeoutMs`, and a
+      // late answer is refused and logged as `eviction_reply_dropped`.
+      answerEviction(request, config.cache.chooseVictims, (event) =>
         this.emitCoreLog(event)
-      );
+      ).catch(() => {});
     }
   }
 

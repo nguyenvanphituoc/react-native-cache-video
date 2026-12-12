@@ -739,3 +739,30 @@ describe('REQ-28: the app state reaches the core', () => {
     manager.disableBridgeServer();
   });
 });
+
+describe('a policy that never answers', () => {
+  it('does not stop the next poll: a later log event still arrives', async () => {
+    const onLog = jest.fn();
+    const manager = await started({
+      cache: {
+        maxVideos: 2,
+        chooseVictims: () => new Promise<string[]>(() => {}),
+      },
+      logging: { level: 'info', onLog },
+    });
+    mock.__setRustPollExtras({ evictionRequest: request(30) });
+    await poll();
+
+    const event = {
+      ts: 9,
+      level: 'info',
+      event: 'request',
+      module: 'server',
+    };
+    mock.__setRustPollExtras({ log: { events: [event], lost: 0 } });
+    await poll();
+
+    expect(onLog).toHaveBeenCalledWith(event);
+    manager.disableBridgeServer();
+  });
+});
