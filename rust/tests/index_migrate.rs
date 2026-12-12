@@ -277,3 +277,106 @@ fn a_start_killed_during_the_migration_migrates_again_to_the_same_index() {
         written
     );
 }
+
+#[test]
+fn files_the_old_registry_does_not_list_are_kept_as_loose_and_leave_only_by_size_remove_or_clear() {
+    let folder = Folder::new();
+    let registry = two_videos(&folder);
+    write_registry(&folder, &registry);
+    folder.write(&name("stray1.ts"), 50);
+    folder.write(&name("stray2.ts"), 60);
+
+    // a count limit neither counts nor evicts what nobody listed
+    let counted = Index::start(&folder.0, PolicyKind::Lfu, 2.0).unwrap();
+    assert_eq!(counted.index.keys().len(), 4);
+    assert!(folder.exists(&name("stray1.ts")) && folder.exists(&name("stray2.ts")));
+    let listed: Vec<Value> = serde_json::from_str(&counted.index.dump()).unwrap();
+    let loose: Vec<&str> = listed
+        .iter()
+        .filter(|entry| entry["loose"] == true)
+        .map(|entry| entry["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(loose, [name("stray1.ts"), name("stray2.ts")]);
+    drop(counted);
+
+    // `remove` takes one, `clear` the rest
+    let again = start(&folder);
+    assert_eq!(
+        again.index.remove(&name("stray1.ts"), &[]),
+        [name("stray1.ts")]
+    );
+    assert!(!folder.exists(&name("stray1.ts")));
+    drop(again);
+
+    // a size limit counts them with the rest: the counted video used least
+    // goes first, until two videos are left
+    let sized = Index::start(&folder.0, PolicyKind::LfuSize, 30.0).unwrap();
+    assert_eq!(sized.index.keys().len(), 2);
+    assert!(
+        !folder.exists(&name("movie.mp4")),
+        "the counted one used least"
+    );
+    drop(sized);
+
+    let last = start(&folder);
+    last.index.clear(&[]);
+    for key in ["hls.m3u8", "s0.ts", "s1-2-5.ts", "movie.mp4", "stray2.ts"] {
+        assert!(!folder.exists(&name(key)), "{key}");
+    }
+}
+
+#[test]
+fn an_index_of_an_unknown_version_and_a_damaged_one_delete_nothing_and_are_logged() {
+    let folder = Folder::new();
+    rncv_core::log::configure("debug", 1000.0).unwrap();
+    let _ = rncv_core::log::take_events();
+    for (index, code) in [
+        (
+            r#"{"version":99,"entries":[],"counts":[]}"#,
+            "index-unknown-version",
+        ),
+        ("{ not json", "index-damaged"),
+    ] {
+        folder.write(&name("keep.ts"), 5);
+        std::fs::write(folder.0.join(INDEX_FILE), index).unwrap();
+
+        let started = start(&folder);
+
+        assert_eq!(codes(&started), [code]);
+        assert!(folder.exists(&name("keep.ts")), "nothing is deleted");
+        assert_eq!(started.index.keys(), [name("keep.ts")]);
+        drop(started);
+    }
+
+    let (events, _) = rncv_core::log::take_events();
+    rncv_core::log::configure("off", 256.0).unwrap();
+    for code in ["index-unknown-version", "index-damaged"] {
+        let logged = events.iter().any(|line| {
+            let line: Value = serde_json::from_str(line).unwrap();
+            line["event"] == "index_notice" && line["code"] == code
+        });
+        assert!(logged, "{code} is a log event");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_reported_and_the_origin_still_serves() {
+    use std::os::unix::fs::PermissionsExt;
+    let origin = Upstream::new(|_, stream| respond(stream, 200, "", FILE));
+    let folder = Folder::new();
+    std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = std::fs::read_dir(&folder.0).is_err();
+
+    let refused = Index::start(&folder.0, PolicyKind::Free, 0.0).err();
+    let server = caching(folder.0.clone());
+    let (status, body) = Player::get(server.port(), &origin.url("/v/seg1.ts")).whole();
+    drop(server);
+
+    std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if unreadable {
+        // the core reports it, runs no index and the player is served
+        assert_eq!(refused, Some(rncv_core::index::IndexError::Unwritable));
+        assert_eq!((status, body), (200, FILE.to_vec()));
+    }
+}

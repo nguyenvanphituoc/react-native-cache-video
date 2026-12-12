@@ -1,0 +1,117 @@
+# The Rust core as the default engine: speed
+
+The JavaScript proxy (`js`, the deprecated `legacyJsProxy`) and the Rust core (`core`) in the same Release build of
+`example/`, with the JavaScript thread idle and then busy (blocked 80 ms of every 100 ms), on an Android emulator and
+an iOS simulator of this Mac. Written by `bash scripts/acceptance/rust-compare.sh <platform> only`; the evidence of
+each launch is in `artifacts/acceptance/<run>-rust-compare-<platform>/`. Every figure is of a virtual device and is
+labelled so: it says nothing about a phone. A cell that could not be run is `not accepted` with the reason, never a
+figure.
+
+Android: measured 2026-12-12. iOS: measured 2026-12-12.
+
+## Figures
+
+A figure is the median of 3 repetitions in one launch; each repetition empties the cache first.
+
+| measurement | platform | engine | thread | figure | unit | runs | label |
+|---|---|---|---|---|---|---|---|
+| time to first byte | android | js | idle | 32 | ms | 3 | virtual-device |
+| time to first byte | android | core | idle | 31 | ms | 3 | virtual-device |
+| time to first byte | android | js | busy | 20 | ms | 3 | virtual-device |
+| time to first byte | android | core | busy | 21 | ms | 3 | virtual-device |
+| time to first byte | ios | js | idle | 34 | ms | 3 | virtual-device |
+| time to first byte | ios | core | idle | 17 | ms | 3 | virtual-device |
+| time to first byte | ios | js | busy | 20 | ms | 3 | virtual-device |
+| time to first byte | ios | core | busy | 19 | ms | 3 | virtual-device |
+| prefetch speed | android | js | idle | 93.8 | segments/s | 3 | virtual-device |
+| prefetch speed | android | core | idle | 344.8 | segments/s | 3 | virtual-device |
+| prefetch speed | android | js | busy | 214.3 | segments/s | 3 | virtual-device |
+| prefetch speed | android | core | busy | 555.6 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | js | idle | 68.2 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | core | idle | 303 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | js | busy | 187.5 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | core | busy | 125 | segments/s | 3 | virtual-device |
+
+## Bar
+
+The bar is that, with the JavaScript thread idle, the core is no worse than the JavaScript proxy. The busy rows are
+shown for comparison and are not a bar. Where the core is worse the answer is `no`; that is a result, not a failure
+of the script.
+
+| measurement | platform | thread | js proxy | core | meets the bar | note |
+|---|---|---|---|---|---|---|
+| time to first byte | android | idle | 32 | 31 | yes |  |
+| time to first byte | android | busy | 20 | 21 | no | the core is worse here: the report does not claim otherwise |
+| time to first byte | ios | idle | 34 | 17 | yes |  |
+| time to first byte | ios | busy | 20 | 19 | yes |  |
+| prefetch speed | android | idle | 93.8 | 344.8 | yes |  |
+| prefetch speed | android | busy | 214.3 | 555.6 | yes |  |
+| prefetch speed | ios | idle | 68.2 | 303 | yes |  |
+| prefetch speed | ios | busy | 187.5 | 125 | no | the core is worse here: the report does not claim otherwise |
+
+## What each prefetch wrote
+
+The prefetch speed is the segments written divided by the time until the last of them exists. The JavaScript proxy
+caches the first segments of a video only (its `segmentCount`, 3 by default), the core caches every segment, so the
+two rows of a pair do not write the same number of files. The last column is how long the call took to return.
+
+| platform | engine | thread | segments written | segments listed | call returned after (ms) |
+|---|---|---|---|---|---|
+| android | js | idle | 3 | 10 | 28 |
+| android | core | idle | 10 | 10 | 0 |
+| android | js | busy | 3 | 10 | 12 |
+| android | core | busy | 10 | 10 | 0 |
+| ios | js | idle | 3 | 10 | 40 |
+| ios | core | idle | 10 | 10 | 0 |
+| ios | js | busy | 3 | 10 | 14 |
+| ios | core | busy | 10 | 10 | 0 |
+
+## Eviction round trip
+
+From the core's `eviction_request` event to the `eviction` event it causes, read from the core's own clock, with
+`chooseVictims` answering in the 500 ms poll of the library. Three rounds; the figure is the median of the slowest
+request of each round. The core waits `timeout` ms for the policy; a round trip of more than half of it is named
+here.
+
+| platform | figure | unit | runs | label | timeout | more than half the timeout |
+|---|---|---|---|---|---|---|
+| android | 159 | ms | 3 | virtual-device | 2000 | no |
+| ios | 49 | ms | 3 | virtual-device | 2000 | no |
+
+## How each figure is taken
+
+- **time to first byte**: from the app asking the proxy for a 1080p playlist that nobody has cached until the answer
+  begins (`fetch` resolves), local test origin. A playlist, because `reverseProxyURL` proxies HLS playlists only. With the thread busy the answer is also seen late by JavaScript
+  itself, for both engines.
+- **prefetch speed**: the segments written of one video (`ts/index.m3u8`) divided by the seconds from asking for the
+  prefetch until the last file exists: `preCacheFor` for the JavaScript proxy, `prefetch` for the core, with
+  the defaults of each (the core: 1 video at a time, 4 files of it at once). The JavaScript proxy figure is taken after its
+  preCacheFor call resolved and the files exist: the app counts the files that are cached (`getCachedFileAsync`)
+  until no new one has appeared for 400 ms, and takes the time of the last one that appeared. The core figure is
+  taken when its index lists the playlist and every segment.
+
+## Limits
+
+- Virtual devices only. A simulator shares this Mac's memory management; an emulator runs the app's code in
+  translation. The figures differ from a phone's.
+- The origin is local (loopback), so network time is almost nothing: the figures tell the cost of the proxies, not of
+  a network.
+- Three repetitions in one launch, not three launches. A difference smaller than the spread of the repetitions
+  (`only-figures.json` of the evidence folder) is not a difference.
+- Whether a launch was answered by the core is read from the core's own `request` and `download` log lines
+  (none for the JavaScript proxy). On iOS the device log held no `request` line of the time-to-first-byte fetches
+  (only `download` lines of the prefetch), so that those fetches were answered by the core is not confirmed there.
+- The two engines do not write the same files (see "What each prefetch wrote"): a figure of segments per second
+  carries the fixed cost of the playlist, which weighs more on the JavaScript proxy's few segments. It is the figure
+  of what each engine does by default, not of the same work.
+- Time to first byte of one engine moved between two launches of the same build by up to a factor of two (the
+  JavaScript proxy on iOS, idle: 15 ms and 34 ms). Differences of a few milliseconds in that measurement are inside
+  the noise of a virtual device; the busy rows are likewise a few milliseconds apart.
+- Round 1 measured the core with a 20 ms poll and a download of one file at a time (158.7 segments/s on Android and
+  149.3 on iOS, idle, where the JavaScript proxy then showed 294.1 and 263.2 for a call that returns early and wrote
+  3 of 10 segments). Round 2 changed three things together, the poll of the core's figure (20 ms to 5 ms), the files
+  of one video fetched at a time (1 to 4) and the way the JavaScript proxy's figure is taken; their effects were not
+  measured apart.
+- With the thread busy the core is still slower than the JavaScript proxy on iOS for prefetch speed (the \`no\`
+  rows of the bar). The idle rows are the bar.
+- Not measured: a real phone, the oldest supported systems, memory, and playback start time. No gain is claimed.

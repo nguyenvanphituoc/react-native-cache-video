@@ -43,6 +43,7 @@ use crate::download::{self, Flights};
 use crate::log;
 use crate::origin::{self, Origin, OriginError};
 use crate::playlist;
+use crate::prefetch::Prefetch;
 use crate::registry::Journal;
 
 pub(crate) const ORIGIN_PARAMETER: &str = "__hls_origin_url";
@@ -77,6 +78,7 @@ pub(crate) struct Core {
     pub flights: Flights,
     pub names: playlist::Names,
     pub journal: Arc<Journal>,
+    pub prefetch: Prefetch,
 }
 
 /// A running server. Dropping it stops the server.
@@ -85,6 +87,7 @@ pub struct Server {
     caching: bool,
     secret: Option<String>,
     journal: Arc<Journal>,
+    core: Arc<Core>,
     accepting: JoinHandle<()>,
     stop: watch::Sender<bool>,
     /// Closes when the listener and every connection are gone.
@@ -156,16 +159,20 @@ impl Server {
             flights: Flights::default(),
             names: playlist::Names::default(),
             journal: Arc::clone(&journal),
+            prefetch: Prefetch::new(runtime.handle().clone()),
         };
+        let core = Arc::new(core);
+        core.prefetch.bind(Arc::downgrade(&core));
         let (stop, stopping) = watch::channel(false);
         let (done, finished) = std_mpsc::channel();
-        let accepting = runtime.spawn(accept(listener, Arc::new(core), stopping, done));
+        let accepting = runtime.spawn(accept(listener, Arc::clone(&core), stopping, done));
         log::write("info", "server_started", &format!(",\"port\":{port}"));
         Ok(Self {
             port,
             caching,
             secret,
             journal,
+            core,
             accepting,
             stop,
             finished,
@@ -176,6 +183,19 @@ impl Server {
     /// The reports of what this server writes.
     pub fn journal(&self) -> &Journal {
         &self.journal
+    }
+
+    /// The query parameters that are not part of a key; none without a cache.
+    pub(crate) fn denylist(&self) -> &[String] {
+        self.core
+            .cache
+            .as_ref()
+            .map_or(&[][..], |cache| &cache.denylist)
+    }
+
+    /// The prefetch scheduler of this server.
+    pub fn prefetch(&self) -> &Prefetch {
+        &self.core.prefetch
     }
 
     /// `false` once the server takes no more connections.
@@ -310,8 +330,10 @@ async fn respond(
     request: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
     let id = log::next_request();
+    let started = std::time::Instant::now();
     let resource = origin_address(request.uri()).map_or_else(String::new, |a| log::resource(&a));
-    let response = match until_stopped(&mut stop, caught(answer(core, request, id))).await {
+    let seen = std::sync::Mutex::new(None);
+    let response = match until_stopped(&mut stop, caught(answer(core, request, id, &seen))).await {
         Some(Some(response)) => response,
         Some(None) => text(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -321,18 +343,40 @@ async fn respond(
     };
     let status = response.status();
     let failed = status.is_client_error() || status.is_server_error();
+    let bytes = response
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok())
+        .and_then(|length| length.parse::<u64>().ok())
+        .unwrap_or(0);
+    let looked = seen
+        .lock()
+        .ok()
+        .and_then(|seen| seen.clone())
+        .map_or_else(String::new, |(key, hit): (String, bool)| {
+            format!(",\"key\":\"{key}\",\"hit\":{hit}")
+        });
     log::write(
         if failed { "error" } else { "info" },
         "request",
         &format!(
-            ",\"requestId\":{id},\"status\":{},\"resource\":\"{resource}\"",
-            status.as_u16()
+            ",\"requestId\":{id},\"status\":{},\"resource\":\"{resource}\"{looked},\"bytes\":{bytes},\"ms\":{}",
+            status.as_u16(),
+            started.elapsed().as_millis()
         ),
     );
     Ok(response)
 }
 
-async fn answer(core: Arc<Core>, request: Request<Incoming>, id: u64) -> Response<Body> {
+/// What a request looked up: the cache key and whether its file was on disk.
+type Seen = std::sync::Mutex<Option<(String, bool)>>;
+
+async fn answer(
+    core: Arc<Core>,
+    request: Request<Incoming>,
+    id: u64,
+    seen: &Seen,
+) -> Response<Body> {
     // Before anything else: a stranger learns and causes nothing.
     if let Some(secret) = &core.secret {
         if !carries(request.uri(), secret) {
@@ -358,6 +402,14 @@ async fn answer(core: Arc<Core>, request: Request<Incoming>, id: u64) -> Respons
     let (Some(name), Some(url)) = (name, cache_name::parse(&address)) else {
         return refused(OriginError::BadAddress);
     };
+    let hit = core.cache.as_ref().is_some_and(|cache| {
+        cache_name::file_in(&cache.folder, &name)
+            .metadata()
+            .is_ok_and(|about| about.is_file() && about.len() > 0)
+    });
+    if let Ok(mut seen) = seen.lock() {
+        *seen = Some((name.clone(), hit));
+    }
     let headers = forwarded(request.headers());
     if cache_name::extension(&url.path).eq_ignore_ascii_case("m3u8") {
         playlist::answer(&core, &address, &url, &name, headers).await

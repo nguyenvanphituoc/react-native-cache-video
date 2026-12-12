@@ -184,6 +184,113 @@ pub extern "C" fn rncv_core_index_stop() {
     crate::index_stop();
 }
 
+/// Lets the developer's policy pick the victims, with `timeout_ms` to answer.
+/// `{"code":0}`, or a refusal that names the field.
+#[no_mangle]
+pub extern "C" fn rncv_core_eviction_start(timeout_ms: f64) -> *mut c_char {
+    given(Some(crate::eviction_start(timeout_ms)))
+}
+
+/// Puts the protect list (a JSON array of video keys) in force.
+///
+/// # Safety
+/// `keys` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_eviction_protect(keys: *const c_char) -> *mut c_char {
+    given(text(keys).map(crate::eviction_protect))
+}
+
+/// Back to the built-in policy alone.
+#[no_mangle]
+pub extern "C" fn rncv_core_eviction_stop() {
+    crate::eviction_stop();
+}
+
+/// The developer's answer to an eviction request; `victims` is a JSON array.
+///
+/// # Safety
+/// `victims` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_eviction_reply(
+    request_id: f64,
+    victims: *const c_char,
+) -> *mut c_char {
+    given(text(victims).map(|victims| crate::eviction_reply(request_id, victims)))
+}
+
+/// Every cached video, as JSON.
+#[no_mangle]
+pub extern "C" fn rncv_core_index_dump() -> *mut c_char {
+    given(Some(crate::index_dump()))
+}
+
+/// Sets the level and the ring size of the events the poll carries.
+///
+/// # Safety
+/// `level` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_log_configure(
+    level: *const c_char,
+    ring_size: f64,
+) -> *mut c_char {
+    given(text(level).map(|level| crate::log_configure(level, ring_size)))
+}
+
+/// Sets the prefetch window (videos, from 0), the videos downloading at once
+/// (from 1) and whether the downloads go on in the background (non-zero).
+#[no_mangle]
+pub extern "C" fn rncv_core_prefetch_configure(
+    window: f64,
+    concurrency: f64,
+    background: i32,
+) -> *mut c_char {
+    given(Some(crate::prefetch_configure(
+        window,
+        concurrency,
+        background != 0,
+    )))
+}
+
+/// Takes the first `window` of `addresses` (a JSON array of strings) as the
+/// videos to download.
+///
+/// # Safety
+/// `addresses` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_prefetch(addresses: *const c_char) -> *mut c_char {
+    given(text(addresses).map(crate::prefetch_start))
+}
+
+/// Tells the prefetch that the app is in the background (non-zero) or not.
+#[no_mangle]
+pub extern "C" fn rncv_core_prefetch_app_state(background: i32) -> *mut c_char {
+    given(Some(crate::prefetch_app_state(background != 0)))
+}
+
+/// What the prefetch is doing, as JSON.
+#[no_mangle]
+pub extern "C" fn rncv_core_prefetch_status() -> *mut c_char {
+    given(Some(crate::prefetch_status()))
+}
+
+/// Puts the key rules (a JSON array) in force.
+///
+/// # Safety
+/// `rules` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_key_rules(rules: *const c_char) -> *mut c_char {
+    given(text(rules).map(crate::key_rules_set))
+}
+
+/// The cache key of `address` and the rule that shaped it, as JSON.
+///
+/// # Safety
+/// `address` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_explain_key(address: *const c_char) -> *mut c_char {
+    given(text(address).map(crate::explain_key))
+}
+
 /// Frees a string of any `rncv_core_*` function that returns one.
 ///
 /// # Safety

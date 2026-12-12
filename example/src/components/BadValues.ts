@@ -30,7 +30,20 @@ type Method =
   | 'rustServe'
   | 'rustCancel'
   | 'rustSaveTotals'
-  | 'rustSecret';
+  | 'rustSecret'
+  | 'rustInit'
+  | 'rustEvictionStart'
+  | 'rustEvictionProtect'
+  | 'rustEvictionStop'
+  | 'rustEvictionReply'
+  | 'rustIndexDump'
+  | 'rustLogConfigure'
+  | 'rustPrefetchConfigure'
+  | 'rustPrefetch'
+  | 'rustPrefetchAppState'
+  | 'rustPrefetchStatus'
+  | 'rustKeyRules'
+  | 'rustExplainKey';
 type Core = TurboModule & Record<Method, (...values: unknown[]) => unknown>;
 
 // [name, a good value, a value of a wrong type]
@@ -51,6 +64,39 @@ const METHODS: [Method, Argument[]][] = [
   ],
   ['rustSaveTotals', [folder, ['totals', '1\trncv-none.ts\n', 5]]],
   ['rustSecret', []],
+  // the methods of the Rust core as the default engine
+  ['rustInit', []],
+  ['rustEvictionStart', [['timeoutMs', 2000, '5']]],
+  ['rustEvictionProtect', [['keys', '[]', 5]]],
+  ['rustEvictionStop', []],
+  [
+    'rustEvictionReply',
+    [
+      ['requestId', 1, '5'],
+      ['victims', '[]', 5],
+    ],
+  ],
+  ['rustIndexDump', []],
+  [
+    'rustLogConfigure',
+    [
+      ['level', 'off', 5],
+      ['ringSize', 256, '5'],
+    ],
+  ],
+  [
+    'rustPrefetchConfigure',
+    [
+      ['window', 3, '5'],
+      ['concurrency', 1, '5'],
+      ['background', true, 'true'],
+    ],
+  ],
+  ['rustPrefetch', [['addresses', '[]', 5]]],
+  ['rustPrefetchAppState', [['background', false, 'false']]],
+  ['rustPrefetchStatus', []],
+  ['rustKeyRules', [['rules', '[]', 5]]],
+  ['rustExplainKey', [['address', 'http://127.0.0.1:8899/none.m3u8', 5]]],
 ];
 
 const sleep = (ms: number) =>

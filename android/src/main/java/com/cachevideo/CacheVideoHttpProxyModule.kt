@@ -280,6 +280,101 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     }
   }
 
+  // Loads the core and starts its certificate verifier. CORE_MISSING for a
+  // build without the library, CORE_INIT_FAILED when the start-up failed.
+  override fun rustInit(promise: Promise) {
+    try {
+      if (RustCore.init(reactContext.applicationContext)) {
+        promise.resolve(true)
+      } else {
+        promise.reject("CORE_INIT_FAILED", "the Rust core did not start")
+      }
+    } catch (e: LinkageError) {
+      promise.reject("CORE_MISSING", "the Rust core is not in this build", e)
+    }
+  }
+
+  // The methods below refuse a null, a missing or a wrong-typed argument with a
+  // rejection. React Native turns a value of another type into an error before
+  // it gets here; a null string arrives as null, so each string is nullable.
+  override fun rustEvictionStart(timeoutMs: Double, promise: Promise) {
+    callRustCore(promise) { RustCore.evictionStart(timeoutMs) }
+  }
+
+  override fun rustEvictionProtect(keys: String?, promise: Promise) {
+    if (keys == null) {
+      promise.reject("RUST_CALL_FAILED", "keys must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.evictionProtect(keys) }
+  }
+
+  override fun rustEvictionStop() {
+    try {
+      RustCore.evictionStop()
+    } catch (e: LinkageError) {
+      Log.w(NAME, "rustEvictionStop: the Rust core is not in this build")
+    }
+  }
+
+  override fun rustEvictionReply(requestId: Double, victims: String?, promise: Promise) {
+    if (victims == null) {
+      promise.reject("RUST_CALL_FAILED", "victims must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.evictionReply(requestId, victims) }
+  }
+
+  override fun rustIndexDump(promise: Promise) {
+    callRustCore(promise) { RustCore.indexDump() }
+  }
+
+  override fun rustLogConfigure(level: String?, ringSize: Double, promise: Promise) {
+    if (level == null) {
+      promise.reject("RUST_CALL_FAILED", "level must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.logConfigure(level, ringSize) }
+  }
+
+  override fun rustPrefetchConfigure(window: Double, concurrency: Double, background: Boolean, promise: Promise) {
+    callRustCore(promise) {
+      RustCore.prefetchConfigure(window, concurrency, if (background) 1 else 0)
+    }
+  }
+
+  override fun rustPrefetch(addresses: String?, promise: Promise) {
+    if (addresses == null) {
+      promise.reject("RUST_CALL_FAILED", "addresses must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.prefetch(addresses) }
+  }
+
+  override fun rustPrefetchAppState(background: Boolean, promise: Promise) {
+    callRustCore(promise) { RustCore.prefetchAppState(if (background) 1 else 0) }
+  }
+
+  override fun rustPrefetchStatus(promise: Promise) {
+    callRustCore(promise) { RustCore.prefetchStatus() }
+  }
+
+  override fun rustKeyRules(rules: String?, promise: Promise) {
+    if (rules == null) {
+      promise.reject("RUST_CALL_FAILED", "rules must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.keyRules(rules) }
+  }
+
+  override fun rustExplainKey(address: String?, promise: Promise) {
+    if (address == null) {
+      promise.reject("RUST_CALL_FAILED", "address must be a string")
+      return
+    }
+    callRustCore(promise) { RustCore.explainKey(address) }
+  }
+
   private fun callRustCoreCode(promise: Promise, call: () -> Int) {
     try {
       promise.resolve(call())
@@ -298,6 +393,9 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
       }
     } catch (e: LinkageError) {
       promise.reject("RUST_CALL_FAILED", "the Rust core is not in this build", e)
+    } catch (e: RuntimeException) {
+      // a call that goes wrong inside is a rejection, never the end of the app
+      promise.reject("RUST_CALL_FAILED", "the Rust core call failed", e)
     }
   }
 

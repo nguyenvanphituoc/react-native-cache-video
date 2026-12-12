@@ -40,12 +40,42 @@ let rustIndexStart = { kind: 'ok', notices: [] };
 let rustIndex = null;
 const INDEX_FILE = /^react-native-cache-video-[^/\\\t\n]+$/;
 
+// The core as the default engine: what the app configured, as the core holds it.
+let rustInitFails = false;
+let rustLog = { level: 'off', ringSize: 256 };
+let rustKeyRules = [];
+let rustKeyRulesRefusal = null;
+let rustPrefetchSettings = { window: 3, concurrency: 1, background: true };
+let rustPrefetchedAddresses = [];
+let rustPrefetchAppStateInBackground = false;
+let rustProtectedKeys = [];
+let rustEvictionTimeoutMs = null;
+// What the next poll(s) carry besides reports: evictionRequest, accessBatch, log.
+let rustPollExtras = null;
+let rustPollExtrasRepeat = false;
+// The request waiting for the developer, and when the core made it.
+let rustPendingRequest = null;
+let rustEvictionReplies = [];
+
 function rustRejection(reason, code) {
   const error = new Error(reason);
   error.code = code;
   const rejection = Promise.reject(error);
   rejection.catch(() => {});
   return rejection;
+}
+
+function rustAnswer(value) {
+  return Promise.resolve(JSON.stringify(value));
+}
+
+// What the real methods do with a null, a missing or a wrong-typed argument:
+// refuse it with RUST_CALL_FAILED and live. The mock records the call.
+function rustBadCall(name, args) {
+  NativeCacheVideoHttpProxyMock.__contractViolations.push(
+    `${name}(${args.map(String).join(', ')})`
+  );
+  return rustRejection(`${name}: wrong arguments`, 'RUST_CALL_FAILED');
 }
 
 function rustStartResult(port) {
@@ -285,6 +315,8 @@ const NativeCacheVideoHttpProxyMock = {
     result.then(
       (bound) => {
         rustPort = bound;
+        // as the core: a restart goes back to the default prefetch settings
+        rustPrefetchSettings = { window: 3, concurrency: 1, background: true };
       },
       () => {}
     );
@@ -322,8 +354,12 @@ const NativeCacheVideoHttpProxyMock = {
     }
     const reports = rustReports;
     rustReports = [];
+    const extras = rustPollExtras ?? {};
+    if (!rustPollExtrasRepeat) {
+      rustPollExtras = null;
+    }
     return Promise.resolve(
-      JSON.stringify({ port: rustPort, busy: rustBusy, reports })
+      JSON.stringify({ port: rustPort, busy: rustBusy, reports, ...extras })
     );
   }),
 
@@ -388,6 +424,7 @@ const NativeCacheVideoHttpProxyMock = {
     if (policy !== 0 && !(Number.isSafeInteger(capacity) && capacity >= 1)) {
       return Promise.resolve('{"code":-4,"error":"bad-limit"}');
     }
+    rustProtectedKeys = [];
     rustIndex = {
       folder,
       policy,
@@ -512,8 +549,19 @@ const NativeCacheVideoHttpProxyMock = {
     if (!rustIndex) {
       return rustRejection('the Rust core did not answer', 'RUST_CALL_FAILED');
     }
+    // as the core: the totals
+    const files = [...rustIndex.entries.values()].flatMap((entry) => [
+      ...entry.files.values(),
+    ]);
     return Promise.resolve(
-      JSON.stringify(NativeCacheVideoHttpProxyMock.__rustIndex())
+      JSON.stringify({
+        // the core names its policy: free, lfu (videos) or lfu-size (bytes)
+        policy: ['free', 'lfu', 'lfu-size'][rustIndex.policy],
+        capacity: rustIndex.capacity,
+        entries: rustIndex.entries.size,
+        files: files.length,
+        bytes: files.reduce((sum, file) => sum + file.bytes, 0),
+      })
     );
   }),
 
@@ -521,9 +569,329 @@ const NativeCacheVideoHttpProxyMock = {
     rustIndex = null;
   }),
 
+  // --- the core as the default engine ---------------------------------------
+  // As the native methods: CORE_MISSING for a build without the core,
+  // CORE_INIT_FAILED when it is there and its start-up failed.
+  rustInit: jest.fn(() => {
+    if (rustCoreMissing) {
+      return rustRejection(
+        'the Rust core is not in this build',
+        'CORE_MISSING'
+      );
+    }
+    if (rustInitFails) {
+      return rustRejection('the Rust core did not start', 'CORE_INIT_FAILED');
+    }
+    return Promise.resolve(true);
+  }),
+
+  // As the core: a whole ring from 1 to 10000, a level it knows.
+  rustLogConfigure: jest.fn((level, ringSize) => {
+    if (typeof level !== 'string' || typeof ringSize !== 'number') {
+      return rustBadCall('rustLogConfigure', [level, ringSize]);
+    }
+    if (!['off', 'error', 'warn', 'info', 'debug'].includes(level)) {
+      return rustAnswer({ code: -7, error: 'bad-config', field: 'logLevel' });
+    }
+    if (!Number.isInteger(ringSize) || ringSize < 1 || ringSize > 10000) {
+      return rustAnswer({
+        code: -7,
+        error: 'bad-config',
+        field: 'logRingSize',
+      });
+    }
+    rustLog = { level, ringSize };
+    return rustAnswer({ code: 0 });
+  }),
+
+  rustKeyRules: jest.fn((rules) => {
+    if (typeof rules !== 'string') {
+      return rustBadCall('rustKeyRules', [rules]);
+    }
+    if (rustKeyRulesRefusal) {
+      return rustAnswer({
+        code: -7,
+        error: 'bad-config',
+        field: rustKeyRulesRefusal,
+      });
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rules);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      return rustAnswer({ code: -1, error: 'bad-argument' });
+    }
+    rustKeyRules = parsed;
+    return rustAnswer({ code: 0, rules: parsed.length });
+  }),
+
+  // The prefetch lives in the caching server: -2 without one, and a restart
+  // goes back to the defaults.
+  rustPrefetchConfigure: jest.fn((window, concurrency, background) => {
+    if (
+      typeof window !== 'number' ||
+      typeof concurrency !== 'number' ||
+      typeof background !== 'boolean'
+    ) {
+      return rustBadCall('rustPrefetchConfigure', [
+        window,
+        concurrency,
+        background,
+      ]);
+    }
+    if (!rustPort) {
+      return rustAnswer({ code: -2, error: 'no-server' });
+    }
+    if (!Number.isInteger(window) || window < 0 || window > 1000) {
+      return rustAnswer({
+        code: -7,
+        error: 'bad-config',
+        field: 'prefetchWindow',
+      });
+    }
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) {
+      return rustAnswer({
+        code: -7,
+        error: 'bad-config',
+        field: 'prefetchConcurrency',
+      });
+    }
+    rustPrefetchSettings = { window, concurrency, background };
+    return rustAnswer({ code: 0 });
+  }),
+
+  rustPrefetch: jest.fn((addresses) => {
+    if (typeof addresses !== 'string') {
+      return rustBadCall('rustPrefetch', [addresses]);
+    }
+    if (!rustPort) {
+      return rustAnswer({ code: -2, error: 'no-server' });
+    }
+    let list;
+    try {
+      list = JSON.parse(addresses);
+    } catch (error) {
+      list = null;
+    }
+    if (!Array.isArray(list) || !list.every((a) => typeof a === 'string')) {
+      return rustAnswer({ code: -1, error: 'bad-argument' });
+    }
+    rustPrefetchedAddresses = list;
+    return rustAnswer({
+      code: 0,
+      accepted: Math.min(list.length, rustPrefetchSettings.window),
+    });
+  }),
+
+  rustPrefetchAppState: jest.fn((background) => {
+    if (typeof background !== 'boolean') {
+      return rustBadCall('rustPrefetchAppState', [background]);
+    }
+    rustPrefetchAppStateInBackground = background;
+    return rustAnswer({ code: 0 });
+  }),
+
+  rustPrefetchStatus: jest.fn(() =>
+    rustAnswer({
+      code: 0,
+      queued: rustPrefetchedAddresses.length,
+      active: 0,
+      done: 0,
+      failed: 0,
+      paused: false,
+    })
+  ),
+
+  // As the core for an address with a key: the address without its query, and
+  // the first key rule that names a parameter of it.
+  rustExplainKey: jest.fn((address) => {
+    if (typeof address !== 'string') {
+      return rustBadCall('rustExplainKey', [address]);
+    }
+    if (!rustPort) {
+      return rustAnswer({ code: -2, error: 'no-server' });
+    }
+    if (!/^https?:\/\/[^/]+/.test(address)) {
+      return rustAnswer({ code: -10, error: 'no-key' });
+    }
+    const [base, query = ''] = address.split('?');
+    const names = query.split('&').map((pair) => pair.split('=')[0]);
+    const applied = [];
+    rustKeyRules.forEach((rule, index) => {
+      if (
+        rule.rule === 'dropParams' &&
+        rule.params.some((name) => names.includes(name))
+      ) {
+        applied.push({ index, rule: `dropParams ${rule.params.join(',')}` });
+      }
+    });
+    // as the core: a hash and the extension, without the file prefix
+    let hash = 0;
+    for (const char of base) {
+      hash = (hash * 31 + char.charCodeAt(0)) % 4294967296;
+    }
+    const extension = /\.([a-z0-9]+)$/i.exec(base)?.[1] ?? 'm3u8';
+    return rustAnswer({
+      code: 0,
+      key: `${hash.toString(16)}.${extension}`,
+      rule: applied.length ? applied[0].rule : null,
+      applied,
+    });
+  }),
+
+  rustIndexDump: jest.fn(() => {
+    if (!rustIndex) {
+      return rustAnswer({ code: -3, error: 'no-index' });
+    }
+    const entries = [...rustIndex.entries].map(([key, entry], at) => ({
+      key,
+      size: [...entry.files.values()].reduce((sum, f) => sum + f.bytes, 0),
+      files: entry.files.size,
+      count: 0,
+      lastAccess: at,
+      loose: false,
+    }));
+    return rustAnswer({ code: 0, entries });
+  }),
+
+  // The timeout is the core's own: a reply later than it is dropped, as the
+  // built-in policy has decided by then.
+  rustEvictionStart: jest.fn((timeoutMs) => {
+    if (typeof timeoutMs !== 'number') {
+      return rustBadCall('rustEvictionStart', [timeoutMs]);
+    }
+    if (!rustIndex) {
+      return rustAnswer({ code: -3, error: 'no-index' });
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000) {
+      return rustAnswer({
+        code: -6,
+        error: 'bad-config',
+        field: 'evictionTimeoutMs',
+      });
+    }
+    rustEvictionTimeoutMs = timeoutMs;
+    return rustAnswer({ code: 0 });
+  }),
+
+  // As the core: a JSON array of up to 10000 non-empty strings replaces the
+  // list; anything else is refused naming cache.protect and the list stays.
+  rustEvictionProtect: jest.fn((keys) => {
+    if (typeof keys !== 'string') {
+      return rustBadCall('rustEvictionProtect', [keys]);
+    }
+    if (!rustIndex) {
+      return rustAnswer({ code: -3, error: 'no-index' });
+    }
+    let list = null;
+    try {
+      list = JSON.parse(keys);
+    } catch (error) {
+      list = null;
+    }
+    if (
+      !Array.isArray(list) ||
+      list.length > 10000 ||
+      list.some((key) => typeof key !== 'string' || key === '')
+    ) {
+      return rustAnswer({
+        code: -7,
+        error: 'bad-config',
+        field: 'cache.protect',
+      });
+    }
+    rustProtectedKeys = [...new Set(list)];
+    return rustAnswer({ code: 0, protected: rustProtectedKeys.length });
+  }),
+
+  rustEvictionStop: jest.fn(() => {
+    rustEvictionTimeoutMs = null;
+  }),
+
+  rustEvictionReply: jest.fn((requestId, victims) => {
+    if (typeof requestId !== 'number' || typeof victims !== 'string') {
+      return rustBadCall('rustEvictionReply', [requestId, victims]);
+    }
+    const request = rustPendingRequest;
+    const late =
+      !request ||
+      request.id !== requestId ||
+      (rustEvictionTimeoutMs !== null &&
+        Date.now() - request.createdAt > rustEvictionTimeoutMs);
+    if (late) {
+      rustEvictionReplies.push({ requestId, victims, outcome: 'dropped' });
+      return rustAnswer({ code: -8, error: 'dropped' });
+    }
+    let keys;
+    try {
+      keys = JSON.parse(victims);
+    } catch (error) {
+      keys = null;
+    }
+    const known = request.candidates.map((candidate) => candidate.key);
+    const valid =
+      Array.isArray(keys) &&
+      keys.every((key) => typeof key === 'string' && known.includes(key)) &&
+      new Set(keys).size === keys.length;
+    if (!valid) {
+      rustEvictionReplies.push({ requestId, victims, outcome: 'rejected' });
+      return rustAnswer({ code: -9, error: 'rejected' });
+    }
+    rustEvictionReplies.push({ requestId, victims, outcome: 'applied' });
+    rustPendingRequest = null;
+    return rustAnswer({
+      code: 0,
+      status: 'applied',
+      evicted: keys.length,
+      skipped: 0,
+    });
+  }),
+
   // --- test knobs -----------------------------------------------------------
-  __setRustCoreMissing() {
-    rustCoreMissing = true;
+  __setRustCoreMissing(missing = true) {
+    rustCoreMissing = missing;
+  },
+  /** The core is in the build and its start-up fails (or, with false, works). */
+  __setRustInitFails(fails = true) {
+    rustInitFails = fails;
+  },
+  /** What the core holds now of the configuration. */
+  __rustConfiguration() {
+    return {
+      log: rustLog,
+      keyRules: rustKeyRules,
+      prefetch: rustPrefetchSettings,
+      prefetched: rustPrefetchedAddresses,
+      evictionTimeoutMs: rustEvictionTimeoutMs,
+      appInBackground: rustPrefetchAppStateInBackground,
+      protected: rustProtectedKeys,
+    };
+  },
+  /** The core refuses the key rules, naming `field` (null: it does not). */
+  __setRustKeyRulesRefusal(field) {
+    rustKeyRulesRefusal = field;
+  },
+  /**
+   * What the poll carries besides reports: `evictionRequest`, `accessBatch`,
+   * `log`. Once, or at every poll with `repeat`. A request is remembered, with
+   * the time it was made, for the timeout of `rustEvictionReply`.
+   */
+  __setRustPollExtras(extras, repeat = false) {
+    rustPollExtras = extras;
+    rustPollExtrasRepeat = repeat;
+    if (extras && extras.evictionRequest) {
+      rustPendingRequest = {
+        ...extras.evictionRequest,
+        createdAt: Date.now(),
+      };
+    }
+  },
+  /** The answers the core gave to replies: { requestId, victims, outcome }. */
+  __rustEvictionReplies() {
+    return rustEvictionReplies;
   },
   __setRustSecret(value) {
     rustSecretBehavior = { kind: 'resolve', value };
@@ -608,7 +976,33 @@ const NativeCacheVideoHttpProxyMock = {
     rustIndexEnabled = false;
     rustIndexStart = { kind: 'ok', notices: [] };
     rustIndex = null;
+    rustInitFails = false;
+    rustLog = { level: 'off', ringSize: 256 };
+    rustKeyRules = [];
+    rustKeyRulesRefusal = null;
+    rustPrefetchSettings = { window: 3, concurrency: 1, background: true };
+    rustPrefetchedAddresses = [];
+    rustPrefetchAppStateInBackground = false;
+    rustProtectedKeys = [];
+    rustEvictionTimeoutMs = null;
+    rustPollExtras = null;
+    rustPollExtrasRepeat = false;
+    rustPendingRequest = null;
+    rustEvictionReplies = [];
     [
+      'rustInit',
+      'rustLogConfigure',
+      'rustKeyRules',
+      'rustPrefetchConfigure',
+      'rustPrefetch',
+      'rustPrefetchAppState',
+      'rustPrefetchStatus',
+      'rustExplainKey',
+      'rustIndexDump',
+      'rustEvictionStart',
+      'rustEvictionProtect',
+      'rustEvictionStop',
+      'rustEvictionReply',
       'rustIndexStart',
       'rustIndexRegister',
       'rustIndexMark',

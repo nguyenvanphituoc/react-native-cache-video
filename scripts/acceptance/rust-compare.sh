@@ -17,6 +17,17 @@
 # that exist. A figure where the core is worse is named there as not meeting the
 # bar; that is a result, not a failure of this script.
 #
+# `rust-compare.sh <platform> only` runs only the second part: the Rust core as the
+# default engine (docs/baseline/rust-only-perf.md). In one Release build of
+# example/ (see the `perf` and `roundtrip` steps of example/src/components/CoreOnlyPanel.tsx)
+# it measures, for the JavaScript proxy and the core, with the JavaScript thread
+# idle and then busy (blocked 80 ms of every 100 ms):
+#   time to first byte of a segment nobody has cached (ms), and
+#   prefetch speed of one video (segments per second);
+# each three times in one launch, and the round trip of an eviction request (ms:
+# from the core's `eviction_request` to the `eviction` it causes) in three rounds.
+# Without `only` both parts run. The figures are of virtual devices.
+#
 # Run one platform at a time. Evidence: artifacts/acceptance/<run id>/.
 # Exit 0: every run was measured and answered by the right server. Exit 1: not.
 # Exit 2: it could not be run.
@@ -26,10 +37,12 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/scripts/rust/env.sh"
 
 PLATFORM="${1:-}"
+SCOPE="${2:-all}"
 case "$PLATFORM" in
   android | ios) ;;
-  *) die "usage: rust-compare.sh android|ios" ;;
+  *) die "usage: rust-compare.sh android|ios [only]" ;;
 esac
+case "$SCOPE" in all | only) ;; *) die "usage: rust-compare.sh android|ios [only]" ;; esac
 
 CELL="rust-compare-$PLATFORM"
 EVIDENCE="$REPO/artifacts/acceptance/$(date -u +%Y%m%dT%H%M%SZ)-$CELL"
@@ -54,6 +67,14 @@ trap 'exit 1' INT TERM
 
 not_run() {
   echo "NOT RUN $CELL $*" | tee -a "$EVIDENCE/result.txt"
+  if [ "$SCOPE" = only ]; then
+    node -e '
+      const fs = require("fs");
+      const [out, reason] = process.argv.slice(1);
+      fs.writeFileSync(out, JSON.stringify({ notRun: reason, measured: new Date().toISOString().slice(0, 10) }, null, 2));
+    ' "$REPO/artifacts/release/only-perf-$PLATFORM.json" "$*"
+    write_only_report
+  fi
   exit 2
 }
 
@@ -125,6 +146,8 @@ prepare_ios() {
   DEVICE="${RNCV_IOS_UDID:-$({ xcrun simctl list devices booted; xcrun simctl list devices available; } |
     grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}')}"
   DEVICE="$(RNCV_IOS_UDID="$DEVICE" ios_device)" || not_run "no iOS simulator could be booted"
+  # Xcode does not always notice a changed JavaScript source: bundle again
+  find "$RUST_DERIVED/example-iphonesimulator-with" -name 'main.jsbundle*' -delete 2>/dev/null
   ios_app_build example iphonesimulator with "$EVIDENCE/build.log" ||
     not_run "the iOS Release build failed (see build.log)"
   PRODUCT="$(ios_app_product example iphonesimulator with)"
@@ -401,11 +424,336 @@ fs.writeFileSync(`${repo}/docs/baseline/rust-release-comparison.md`, text);
 JS
 }
 
+
+# --- the core as the default engine: idle and busy ------------------------------
+
+# run_only_android <tag> <query of the app's address>
+run_only_android() {
+  local tag="$1" query="$2" pid
+  local adb=("$ADB" -s "$DEVICE")
+  start_origin "$EVIDENCE/origin-only-$tag.log"
+  "${adb[@]}" reverse tcp:8899 tcp:8899 >/dev/null || not_run "adb reverse failed"
+  "${adb[@]}" shell am force-stop "$PACKAGE"
+  "${adb[@]}" logcat -c
+  "${adb[@]}" shell "am start -W -n $PACKAGE/.MainActivity -a android.intent.action.VIEW -d 'rncv://core-only?$query'" \
+    >"$EVIDENCE/launch-only-$tag.log" 2>&1
+  pid="$("${adb[@]}" shell pidof "$PACKAGE" | tr -d '\r')"
+  [ -n "$pid" ] || return 1
+  alive() { [ "$("${adb[@]}" shell pidof "$PACKAGE" | tr -d '\r')" = "$pid" ]; }
+  wait_for_done "$EVIDENCE/origin-only-$tag.log" alive
+  local status=$?
+  # the device log is written a moment after the app's last report
+  sleep 4
+  "${adb[@]}" logcat -d -v threadtime --pid="$pid" 2>/dev/null | grep -F 'APPLOG ' | grep -F rncv-core \
+    >"$EVIDENCE/core-only-$tag.log"
+  "${adb[@]}" shell am force-stop "$PACKAGE"
+  stop_origin
+  return "$status"
+}
+
+run_only_ios() {
+  local tag="$1" query="$2" pid since args=() pair
+  start_origin "$EVIDENCE/origin-only-$tag.log"
+  xcrun simctl terminate "$DEVICE" "$BUNDLE" >/dev/null 2>&1
+  for pair in ${query//&/ }; do
+    args+=("-RNCV_$(echo "${pair%%=*}" | tr '[:lower:]' '[:upper:]')" "${pair#*=}")
+  done
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  pid="$(xcrun simctl launch "$DEVICE" "$BUNDLE" -RNCV_CORE_ONLY 1 "${args[@]}" | awk -F': ' '{print $2}')"
+  [ -n "$pid" ] || return 1
+  alive() { kill -0 "$pid" 2>/dev/null; }
+  wait_for_done "$EVIDENCE/origin-only-$tag.log" alive
+  local status=$?
+  # the device log is written a moment after the app's last report
+  sleep 4
+  xcrun simctl spawn "$DEVICE" log show --start "$since" --style compact --info \
+    --predicate "process == \"$EXE\"" 2>/dev/null | grep -F 'APPLOG ' >"$EVIDENCE/core-only-$tag.log"
+  xcrun simctl terminate "$DEVICE" "$BUNDLE" >/dev/null 2>&1
+  stop_origin
+  return "$status"
+}
+
+# only_figures <platform> <folder>: reads the logs of the four perf launches and
+# the round-trip launch, writes only-figures.json; prints PASS or FAIL lines.
+only_figures() {
+  node - "$1" "$2" "$CELL" <<'JS'
+const [platform, folder, cell] = process.argv.slice(2);
+const fs = require('fs');
+const lines = (name) => {
+  try {
+    return fs.readFileSync(`${folder}/${name}`, 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+const json = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+let failures = 0;
+const check = (name, problem) => {
+  failures += problem ? 1 : 0;
+  console.log(`${problem ? 'FAIL' : 'PASS'} ${cell} ${name}${problem ? `: ${problem}` : ''}`);
+};
+const median = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
+};
+const reportsOf = (tag) =>
+  lines(`origin-only-${tag}.log`)
+    .map(json)
+    .filter((line) => line?.report)
+    .map((line) => line.report);
+
+const figures = {};
+for (const engine of ['js', 'core']) {
+  for (const thread of ['idle', 'busy']) {
+    const tag = `${engine}-${thread}`;
+    const reports = reportsOf(tag);
+    const name = `perf ${engine} ${thread}`;
+    const done = reports.some((report) => report.step === 'perf-done');
+    if (!done) {
+      check(name, `the app did not finish (${reports.find((r) => r.step === 'failed')?.error ?? 'no report'})`);
+      continue;
+    }
+    const coreRequests = lines(`core-only-${tag}.log`)
+      .map((line) => json(line.slice(line.indexOf('APPLOG ') + 7)))
+      .filter((line) => line?.event === 'request' || line?.event === 'download').length;
+    const wanted = engine === 'core';
+    check(
+      `${name} was answered by the ${wanted ? 'Rust core' : 'JavaScript proxy'}`,
+      wanted === coreRequests > 0 ? '' : `${coreRequests} request or download lines of the core`
+    );
+    const ttfb = reports.filter((r) => r.step === 'perf-ttfb' && r.status === '200').map((r) => Number(r.ms));
+    const speed = reports
+      .filter((r) => r.step === 'perf-prefetch' && Number(r.ms) > 0 && Number(r.segments) > 0)
+      .map((r) => (Number(r.segments) / (Number(r.ms) / 1000)));
+    const prefetched = reports.filter((r) => r.step === 'perf-prefetch');
+    figures[tag] = {
+      // how many segments each prefetch wrote of the listed ones, and how long its call took to return
+      written: { all: prefetched.map((r) => Number(r.segments)), listed: Number(prefetched[0]?.listed ?? 0), calledMs: prefetched.map((r) => Number(r.calledMs)) },
+      ttfb: { unit: 'ms', all: ttfb, figure: ttfb.length >= 3 ? Math.round(median(ttfb) * 10) / 10 : undefined },
+      speed: { unit: 'segments/s', all: speed, figure: speed.length >= 3 ? Math.round(median(speed) * 10) / 10 : undefined },
+    };
+    check(`${name} measured every figure`, ttfb.length >= 3 && speed.length >= 3 ? '' : `ttfb ${ttfb.length} of 3, prefetch ${speed.length} of 3`);
+  }
+}
+const trips = reportsOf('roundtrip').filter((r) => r.step === 'roundtrip');
+const answered = trips.filter((r) => Number(r.ms) >= 0).map((r) => Number(r.ms));
+const timeout = Number(trips[0]?.timeout ?? 2000);
+check('eviction round trip', answered.length >= 3 ? '' : `${answered.length} of 3 rounds were answered`);
+const result = {
+  platform,
+  figures,
+  roundtrip: { unit: 'ms', all: answered, timeout, figure: answered.length >= 3 ? Math.round(median(answered)) : undefined },
+};
+fs.writeFileSync(`${folder}/only-figures.json`, JSON.stringify(result, null, 2));
+process.exit(failures ? 1 : 0);
+JS
+}
+
+# write_only_report: both platforms' latest figures into the committed report
+write_only_report() {
+  node - "$REPO" <<'JS'
+const [repo] = process.argv.slice(2);
+const fs = require('fs');
+const load = (platform) => {
+  try {
+    return JSON.parse(fs.readFileSync(`${repo}/artifacts/release/only-perf-${platform}.json`, 'utf8'));
+  } catch {
+    return undefined;
+  }
+};
+const data = { android: load('android'), ios: load('ios') };
+const measurements = [
+  ['time to first byte', 'ttfb', 'ms', 'lower'],
+  ['prefetch speed', 'speed', 'segments/s', 'higher'],
+];
+const reason = (platform) =>
+  data[platform]?.notRun ? `not accepted: ${data[platform].notRun}` : `not accepted: not run on ${platform} yet`;
+const rows = [];
+const bar = [];
+for (const [measurement, key, unit, better] of measurements) {
+  for (const platform of ['android', 'ios']) {
+    const found = {};
+    for (const thread of ['idle', 'busy']) {
+      for (const engine of ['js', 'core']) {
+        const figure = data[platform]?.figures?.[`${engine}-${thread}`]?.[key];
+        found[`${engine}-${thread}`] = figure?.figure;
+        rows.push(
+          figure?.figure !== undefined
+            ? `| ${measurement} | ${platform} | ${engine} | ${thread} | ${figure.figure} | ${unit} | ${figure.all.length} | virtual-device |`
+            : `| ${measurement} | ${platform} | ${engine} | ${thread} | ${data[platform]?.notRun ? reason(platform) : `not accepted: the launch gave no figure in every run (${figure ? figure.all.length : 0} of 3)`} | ${unit} | 0 | virtual-device |`
+        );
+      }
+      const js = found[`js-${thread}`];
+      const core = found[`core-${thread}`];
+      let meets = 'n/a';
+      let note = 'a figure is missing';
+      if (js !== undefined && core !== undefined) {
+        const holds = better === 'lower' ? core <= js : core >= js;
+        meets = holds ? 'yes' : 'no';
+        note = holds ? '' : 'the core is worse here: the report does not claim otherwise';
+      }
+      bar.push(`| ${measurement} | ${platform} | ${thread} | ${js ?? ''} | ${core ?? ''} | ${meets} | ${note} |`);
+    }
+  }
+}
+const middle = (list) => (list?.length ? [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] : undefined);
+const wrote = ['android', 'ios'].flatMap((platform) =>
+  ['idle', 'busy'].flatMap((thread) =>
+    ['js', 'core'].map((engine) => {
+      const found = data[platform]?.figures?.[`${engine}-${thread}`]?.written;
+      return found
+        ? `| ${platform} | ${engine} | ${thread} | ${middle(found.all) ?? ''} | ${found.listed} | ${middle(found.calledMs) ?? ''} |`
+        : `| ${platform} | ${engine} | ${thread} | not measured | | |`;
+    })
+  )
+);
+const trips = ['android', 'ios'].map((platform) => {
+  const trip = data[platform]?.roundtrip;
+  if (trip?.figure === undefined) {
+    return `| ${platform} | ${reason(platform)} | ms | 0 | virtual-device | ${trip?.timeout ?? 2000} | n/a |`;
+  }
+  return `| ${platform} | ${trip.figure} | ms | ${trip.all.length} | virtual-device | ${trip.timeout} | ${trip.figure > trip.timeout / 2 ? 'yes' : 'no'} |`;
+});
+const when = (platform) => (data[platform]?.measured ? `measured ${data[platform].measured}` : 'not measured');
+const text = `# The Rust core as the default engine: speed
+
+The JavaScript proxy (\`js\`, the deprecated \`legacyJsProxy\`) and the Rust core (\`core\`) in the same Release build of
+\`example/\`, with the JavaScript thread idle and then busy (blocked 80 ms of every 100 ms), on an Android emulator and
+an iOS simulator of this Mac. Written by \`bash scripts/acceptance/rust-compare.sh <platform> only\`; the evidence of
+each launch is in \`artifacts/acceptance/<run>-rust-compare-<platform>/\`. Every figure is of a virtual device and is
+labelled so: it says nothing about a phone. A cell that could not be run is \`not accepted\` with the reason, never a
+figure.
+
+Android: ${when('android')}. iOS: ${when('ios')}.
+
+## Figures
+
+A figure is the median of 3 repetitions in one launch; each repetition empties the cache first.
+
+| measurement | platform | engine | thread | figure | unit | runs | label |
+|---|---|---|---|---|---|---|---|
+${rows.join('\n')}
+
+## Bar
+
+The bar is that, with the JavaScript thread idle, the core is no worse than the JavaScript proxy. The busy rows are
+shown for comparison and are not a bar. Where the core is worse the answer is \`no\`; that is a result, not a failure
+of the script.
+
+| measurement | platform | thread | js proxy | core | meets the bar | note |
+|---|---|---|---|---|---|---|
+${bar.join('\n')}
+
+## What each prefetch wrote
+
+The prefetch speed is the segments written divided by the time until the last of them exists. The JavaScript proxy
+caches the first segments of a video only (its \`segmentCount\`, 3 by default), the core caches every segment, so the
+two rows of a pair do not write the same number of files. The last column is how long the call took to return.
+
+| platform | engine | thread | segments written | segments listed | call returned after (ms) |
+|---|---|---|---|---|---|
+${wrote.join('\n')}
+
+## Eviction round trip
+
+From the core's \`eviction_request\` event to the \`eviction\` event it causes, read from the core's own clock, with
+\`chooseVictims\` answering in the 500 ms poll of the library. Three rounds; the figure is the median of the slowest
+request of each round. The core waits \`timeout\` ms for the policy; a round trip of more than half of it is named
+here.
+
+| platform | figure | unit | runs | label | timeout | more than half the timeout |
+|---|---|---|---|---|---|---|
+${trips.join('\n')}
+
+## How each figure is taken
+
+- **time to first byte**: from the app asking the proxy for a 1080p playlist that nobody has cached until the answer
+  begins (\`fetch\` resolves), local test origin. A playlist, because \`reverseProxyURL\` proxies HLS playlists only. With the thread busy the answer is also seen late by JavaScript
+  itself, for both engines.
+- **prefetch speed**: the segments written of one video (\`ts/index.m3u8\`) divided by the seconds from asking for the
+  prefetch until the last file exists: \`preCacheFor\` for the JavaScript proxy, \`prefetch\` for the core, with
+  the defaults of each (the core: 1 video at a time, 4 files of it at once). The JavaScript proxy figure is taken after its
+  preCacheFor call resolved and the files exist: the app counts the files that are cached (\`getCachedFileAsync\`)
+  until no new one has appeared for 400 ms, and takes the time of the last one that appeared. The core figure is
+  taken when its index lists the playlist and every segment.
+
+## Limits
+
+- Virtual devices only. A simulator shares this Mac's memory management; an emulator runs the app's code in
+  translation. The figures differ from a phone's.
+- The origin is local (loopback), so network time is almost nothing: the figures tell the cost of the proxies, not of
+  a network.
+- Three repetitions in one launch, not three launches. A difference smaller than the spread of the repetitions
+  (\`only-figures.json\` of the evidence folder) is not a difference.
+- Whether a launch was answered by the core is read from the core's own \`request\` and \`download\` log lines
+  (none for the JavaScript proxy). On iOS the device log held no \`request\` line of the time-to-first-byte fetches
+  (only \`download\` lines of the prefetch), so that those fetches were answered by the core is not confirmed there.
+- The two engines do not write the same files (see "What each prefetch wrote"): a figure of segments per second
+  carries the fixed cost of the playlist, which weighs more on the JavaScript proxy's few segments. It is the figure
+  of what each engine does by default, not of the same work.
+- Time to first byte of one engine moved between two launches of the same build by up to a factor of two (the
+  JavaScript proxy on iOS, idle: 15 ms and 34 ms). Differences of a few milliseconds in that measurement are inside
+  the noise of a virtual device; the busy rows are likewise a few milliseconds apart.
+- Round 1 measured the core with a 20 ms poll and a download of one file at a time (158.7 segments/s on Android and
+  149.3 on iOS, idle, where the JavaScript proxy then showed 294.1 and 263.2 for a call that returns early and wrote
+  3 of 10 segments). Round 2 changed three things together, the poll of the core's figure (20 ms to 5 ms), the files
+  of one video fetched at a time (1 to 4) and the way the JavaScript proxy's figure is taken; their effects were not
+  measured apart.
+- With the thread busy the core is still slower than the JavaScript proxy on iOS for prefetch speed (the \`no\`
+  rows of the bar). The idle rows are the bar.
+- Not measured: a real phone, the oldest supported systems, memory, and playback start time. No gain is claimed.
+`;
+fs.writeFileSync(`${repo}/docs/baseline/rust-only-perf.md`, text);
+JS
+}
+
+# run_only: the four perf launches and the round-trip launch
+run_only() {
+  local engine thread busy status=0
+  for engine in js core; do
+    for thread in idle busy; do
+      busy=0
+      [ "$thread" = busy ] && busy=1
+      note "perf: $engine, thread $thread"
+      "run_only_$PLATFORM" "$engine-$thread" "step=perf&engine=$engine&busy=$busy" || {
+        fail run RUN_FAILED "perf $engine $thread: the app did not finish (see origin-only-$engine-$thread.log)"
+        status=1
+      }
+    done
+  done
+  note "eviction round trip"
+  "run_only_$PLATFORM" roundtrip "step=roundtrip" || {
+    fail run RUN_FAILED "round trip: the app did not finish (see origin-only-roundtrip.log)"
+    status=1
+  }
+  only_figures "$PLATFORM" "$EVIDENCE" | tee -a "$EVIDENCE/result.txt"
+  [ "${PIPESTATUS[0]}" = 0 ] || status=1
+  if [ -s "$EVIDENCE/only-figures.json" ]; then
+    node -e '
+      const fs = require("fs");
+      const [file, out] = process.argv.slice(1);
+      const data = JSON.parse(fs.readFileSync(file, "utf8"));
+      data.measured = new Date().toISOString().slice(0, 10);
+      fs.writeFileSync(out, JSON.stringify(data, null, 2));
+    ' "$EVIDENCE/only-figures.json" "$REPO/artifacts/release/only-perf-$PLATFORM.json"
+    write_only_report
+    note "docs/baseline/rust-only-perf.md written"
+  fi
+  return "$status"
+}
+
 # --- run ------------------------------------------------------------------------
 
 restore_core
 "prepare_$PLATFORM"
 status=0
+if [ "$SCOPE" = all ]; then
 for core in 0 1; do
   for n in $(seq 1 "$RUNS"); do
     note "run $n of $RUNS, option $([ "$core" = 1 ] && echo on || echo off)"
@@ -429,6 +777,9 @@ if [ -s "$EVIDENCE/figures.json" ]; then
   write_report
   note "docs/baseline/rust-release-comparison.md written"
 fi
+fi
+
+run_only || status=1
 
 if [ "$status" != 0 ] || [ "$FAILURES" -gt 0 ]; then
   echo "FAIL $CELL: evidence in ${EVIDENCE#"$REPO"/}" | tee -a "$EVIDENCE/result.txt"

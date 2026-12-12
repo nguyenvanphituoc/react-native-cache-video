@@ -10,6 +10,7 @@ import type {
   MemoryCachePolicyInterface,
   CacheEntry,
   SegmentTotalLengthRecord,
+  CoreConfig,
 } from './types/type';
 import {
   FALLBACK_WARNINGS,
@@ -30,6 +31,8 @@ export type ServerStatus = 'idle' | 'starting' | 'ready' | 'failed';
 export interface ServerState {
   status: ServerStatus;
   port: number | null;
+  /** Only with the Rust core as the engine, and only when it failed: why. */
+  error?: { code: string; message: string };
 }
 
 // - MARK: Readiness API (UC-ObserveReadiness, issue #6)
@@ -164,18 +167,40 @@ import {
 } from './Utils/util';
 import * as CacheKeyPolicy from './Utils/cacheKeyPolicy';
 
+// A plain video the Rust core serves from its own path: `.mp4` or `.m4v`,
+// whatever the case, judged on the text before the query and the fragment. The
+// string is tested, not `URL.pathname`: bare React Native's URL appends a slash
+// to an address with no query, so `/v.mp4` becomes `/v.mp4/`.
+const isCorePlainVideoUrl = (url: string): boolean =>
+  /\.(mp4|m4v)$/i.test(url.replace(/[?#].*$/, ''));
+
 import { MemoryCacheProvider } from './Provider/MemoryCacheProvider';
 import { FreePolicy } from './Provider/MemoryCacheFreePolicy';
 import { LFUPolicy } from './Provider/MemoryCacheLFUPolicy';
 import { LFUSizePolicy } from './Provider/MemoryCacheLFUSizePolicy';
 import { BridgeServer } from './Libs/httpProxy';
 import {
+  answerEviction,
   cacheFileName,
   cacheKeyOfFile,
   cancelInRustCore,
+  clearInCore,
   clearRustIndex,
+  CORE_ERROR_EVENT,
+  coreError,
+  coreIndexPlan,
+  dumpCore,
+  explainKeyInCore,
   holdInRustIndex,
+  logWanted,
+  parseCoreConfig,
   pollRustCore,
+  prefetchInCore,
+  probeRustCore,
+  removeKeyInCore,
+  sendAppStateToCore,
+  sendCoreConfig,
+  statusOfCore,
   registerInRustIndex,
   removeFromRustIndex,
   rustCoreCanServe,
@@ -185,6 +210,13 @@ import {
   startRustIndex,
   stopRustCore,
   stopRustIndex,
+  type CoreDumpEntry,
+  type CoreError,
+  type CoreLogInput,
+  type CoreExplainedKey,
+  type CoreStatus,
+  type ParsedCoreConfig,
+  type RustCorePoll,
   type RustCoreReport,
   type RustIndexNotice,
   type RustIndexPolicy,
@@ -262,7 +294,7 @@ const numberOr = (value: unknown, otherwise: number): number =>
 
 /** The index policy a built-in policy stands for, read from the instance. A
  * subclass, or any other object, is a custom policy: `undefined`. */
-function indexPlanOf(policy: unknown): IndexPlan | undefined {
+export function indexPlanOf(policy: unknown): IndexPlan | undefined {
   const proto =
     policy !== null && typeof policy === 'object'
       ? Object.getPrototypeOf(policy)
@@ -385,6 +417,23 @@ export class CacheManager
   private _indexRunning = false;
   private _indexKind?: RustIndexPolicy;
   private _modeSequence = 0;
+  // - MARK: The one configuration (configure)
+  // Which engine the last configure chose; undefined when none was made, and the
+  // older `rustPlayback` option decides as before.
+  private _engine?: 'core' | 'legacy';
+  private _coreConfig?: ParsedCoreConfig;
+  // Eviction requests the policy was already given, and the lost-events total
+  // already told to onLog.
+  private _handledRequests: number[] = [];
+  private _logLost = 0;
+  private _coreIndexFailure?: string;
+  // The app's last state, and what the core was last told: the core forgets it
+  // at each serve, and a change before the core runs is sent once it does.
+  private _appInBackground = false;
+  private _appStateSent?: boolean;
+  private _appStatePushing = false;
+  // Why the last configure could not load the core: a start fails with it.
+  private _configFailure?: CoreError;
   //
   constructor(
     serverName: string,
@@ -785,6 +834,12 @@ export class CacheManager
   }
 
   private indexPlan(): IndexPlan | undefined {
+    if (this._engine === 'core' && this._coreConfig) {
+      return coreIndexPlan(this._coreConfig.cache);
+    }
+    if (this._engine === 'legacy') {
+      return undefined;
+    }
     if (!this.rustPlayback || !rustCoreCanServe() || this._customDelegate) {
       return undefined;
     }
@@ -841,6 +896,13 @@ export class CacheManager
     );
     if (cycle !== this._enableCycle) {
       return undefined;
+    }
+    if (!started.started && this._engine === 'core') {
+      // no fallback to the JavaScript registry: the caller reports it
+      this._indexMode = false;
+      this._indexRunning = false;
+      this._coreIndexFailure = started.reason;
+      return false;
     }
     if (!started.started) {
       console.warn(
@@ -1104,7 +1166,13 @@ export class CacheManager
     const cycle = ++this._enableCycle;
     this._stoppedByBackground = false;
     this.setServerState({ status: 'starting', port: null });
-    const useRustCore = this.rustPlayback && rustCoreCanServe();
+    const core = this._engine === 'core';
+    const useRustCore =
+      core ||
+      (this._engine === undefined && this.rustPlayback && rustCoreCanServe());
+    if (core && this._configFailure) {
+      throw this.failCore(this._configFailure);
+    }
     // one server at a time: the choice may differ from the last enable
     if (useRustCore !== this._usingRustCore) {
       this.stopServer();
@@ -1132,6 +1200,16 @@ export class CacheManager
     const loading = indexed
       ? Promise.resolve()
       : this.loadCacheFromStorage().catch(() => {});
+    if (core && !indexed) {
+      throw this.failCore(
+        coreError(
+          'CORE_INIT_FAILED',
+          `the Rust core's cache index did not start (${
+            this._coreIndexFailure ?? 'unknown'
+          })`
+        )
+      );
+    }
     if (useRustCore && !indexed) {
       // The core needs the index's totals before it serves a kept part.
       await loading;
@@ -1144,6 +1222,7 @@ export class CacheManager
     const attemptedPorts: number[] = [];
     let attemptPort = port;
     let lastError: unknown;
+    let started: { port: number; secret?: string } | undefined;
 
     for (let attempt = 1; attempt <= MAX_START_RETRIES; attempt++) {
       attemptedPorts.push(attemptPort);
@@ -1155,13 +1234,8 @@ export class CacheManager
           // stale success of a cancelled cycle (disable already ran) — ignore
           return;
         }
-        // before 'ready': its listeners ask for the address at once
-        this._proxySecret = server.secret;
-        this.setServerState({ status: 'ready', port: server.port });
-        if (useRustCore) {
-          this.watchRustCore(cycle);
-        }
-        return;
+        started = server;
+        break;
       } catch (error) {
         if (cycle !== this._enableCycle) {
           // stale failure of a cancelled cycle — ignore, don't touch state
@@ -1179,12 +1253,338 @@ export class CacheManager
       }
     }
 
+    if (started) {
+      if (core) {
+        // The core forgets its prefetch settings at each serve: send them all.
+        try {
+          await this.startCoreSession();
+        } catch (error) {
+          if (cycle !== this._enableCycle) {
+            return;
+          }
+          this.stopServer();
+          throw this.failCore(error);
+        }
+        if (cycle !== this._enableCycle) {
+          return;
+        }
+      }
+      // before 'ready': its listeners ask for the address at once
+      this._proxySecret = started.secret;
+      this.setServerState({ status: 'ready', port: started.port });
+      if (useRustCore) {
+        this.watchRustCore(cycle);
+      }
+      if (core) {
+        // a change made before the core ran, and the state the new serve has
+        this.pushAppState().catch(() => {});
+      }
+      return;
+    }
+
+    if (core) {
+      throw this.failCore(lastError);
+    }
     this.setServerState({ status: 'failed', port: null });
     DeviceEventEmitter.emit(SERVER_START_FAILED_EVENT, {
       reason: lastError instanceof Error ? lastError.message : `${lastError}`,
       attempts: MAX_START_RETRIES,
     });
     throw lastError;
+  }
+
+  // - MARK: The core as the engine
+  /** The state and the event of a core that could not run; returns the error. */
+  private failCore(cause: unknown): CoreError {
+    const failure = cause as { code?: unknown; message?: unknown } | null;
+    const error =
+      typeof failure?.code === 'string'
+        ? (cause as CoreError)
+        : coreError(
+            'CORE_INIT_FAILED',
+            typeof failure?.message === 'string'
+              ? failure.message
+              : 'the Rust core did not start'
+          );
+    this.setServerState({
+      status: 'failed',
+      port: null,
+      error: { code: error.code, message: error.message },
+    });
+    DeviceEventEmitter.emit(CORE_ERROR_EVENT, {
+      code: error.code,
+      message: error.message,
+    });
+    DeviceEventEmitter.emit(SERVER_START_FAILED_EVENT, {
+      reason: error.message,
+      attempts: MAX_START_RETRIES,
+    });
+    return error;
+  }
+
+  private async startCoreSession(): Promise<void> {
+    const config = this._coreConfig;
+    if (!config) {
+      return;
+    }
+    this._handledRequests = [];
+    this._logLost = 0;
+    this._appStateSent = undefined;
+    if (config.clearOnStart) {
+      await clearInCore();
+    }
+    await sendCoreConfig(config, { serving: true, indexing: true });
+  }
+
+  /** What the app handed to `configure`, checked, with the engine it picks. */
+  async configure(config: CoreConfig): Promise<void> {
+    // Nothing is kept until every check has passed.
+    const parsed = parseCoreConfig(config);
+    const engine = parsed.legacyJsProxy ? 'legacy' : 'core';
+    const status = this._serverState.status;
+    if (
+      this._engine !== undefined &&
+      this._engine !== engine &&
+      (status === 'starting' || status === 'ready')
+    ) {
+      throw coreError(
+        'ENGINE_CONFLICT',
+        `configure: the ${this._engine} engine is running; stop it before choosing the ${engine} engine`,
+        { field: 'legacyJsProxy' }
+      );
+    }
+    if (engine === 'legacy') {
+      this._engine = 'legacy';
+      this._configFailure = undefined;
+      this._coreConfig = undefined;
+      this.rustPlayback = false;
+      this.warnLegacy(parsed);
+      const { delegate, urlKeyExtractor } = parsed.legacyOptions;
+      if (
+        typeof delegate === 'object' &&
+        delegate !== null &&
+        typeof (delegate as MemoryCacheDelegate<any>).didEvictHandler ===
+          'function'
+      ) {
+        this.setMemoryCacheDelegate(delegate as MemoryCacheDelegate<any>);
+      }
+      if (typeof urlKeyExtractor === 'function') {
+        CacheKeyPolicy.setDefaultCacheKeyPolicy({
+          ...CacheKeyPolicy.getDefaultCacheKeyPolicy(),
+          urlKeyExtractor: urlKeyExtractor as (url: string) => string,
+        });
+      }
+      return;
+    }
+    if (CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor) {
+      throw coreError(
+        'OPTION_REMOVED',
+        'urlKeyExtractor was removed: the Rust core cannot run it. See docs/migration-rust-core.md for the replacement, or set legacyJsProxy: true (deprecated) to keep the JavaScript proxy.',
+        { field: 'urlKeyExtractor', migration: 'docs/migration-rust-core.md' }
+      );
+    }
+    try {
+      await probeRustCore();
+    } catch (error) {
+      const failure = error as CoreError;
+      // The engine is chosen all the same: a start now fails with this error
+      // and the JavaScript proxy does not take over.
+      this._engine = 'core';
+      this._coreConfig = undefined;
+      this._configFailure = failure;
+      DeviceEventEmitter.emit(CORE_ERROR_EVENT, {
+        code: failure.code,
+        message: failure.message,
+      });
+      throw error;
+    }
+    const serving = this._serverState.status === 'ready';
+    // The core refuses a value the guards allowed: thrown with its field, and
+    // the configuration in force stays the last good one.
+    await sendCoreConfig(parsed, {
+      serving,
+      indexing: serving && this._indexRunning,
+    });
+    const before = this._coreConfig && coreIndexPlan(this._coreConfig.cache);
+    this._configFailure = undefined;
+    this._engine = 'core';
+    this._coreConfig = parsed;
+    this.rustPlayback = true;
+    if (serving && this._indexRunning && before) {
+      const plan = coreIndexPlan(parsed.cache);
+      if (plan.policy !== 0 && plan.policy === before.policy) {
+        await setRustIndexLimit(plan.capacity);
+      }
+    }
+  }
+
+  /**
+   * The app went to the background or came back: the core is told, so
+   * `prefetch.runInBackground` decides whether downloads pause. The last state
+   * wins; one given before the core runs is sent when it does; a call the core
+   * rejects is a log event and nothing else. `prefetch.runInBackground` has no
+   * effect while the provider stops the server in the background.
+   */
+  reportAppState(state: 'active' | 'background'): void {
+    this._appInBackground = state === 'background';
+    this.pushAppState().catch(() => {});
+  }
+
+  private async pushAppState(): Promise<void> {
+    if (this._appStatePushing) {
+      return;
+    }
+    this._appStatePushing = true;
+    try {
+      while (
+        this._engine === 'core' &&
+        this._coreConfig &&
+        this._serverState.status === 'ready' &&
+        this._appStateSent !== this._appInBackground
+      ) {
+        const wanted = this._appInBackground;
+        try {
+          await sendAppStateToCore(wanted);
+          this._appStateSent = wanted;
+        } catch (error) {
+          this.emitCoreLog({
+            level: 'warn',
+            event: 'app_state_failed',
+            background: wanted,
+            message: (error as Error).message,
+          });
+          return;
+        }
+      }
+    } finally {
+      this._appStatePushing = false;
+    }
+  }
+
+  private warnLegacy(parsed: ParsedCoreConfig) {
+    const message =
+      'react-native-cache-video: legacyJsProxy is deprecated; the JavaScript proxy is removed in a later version. See docs/migration-rust-core.md.';
+    console.warn(message);
+    // the core's log is not running: the warning goes to onLog directly
+    try {
+      parsed.logging.onLog?.({
+        ts: Date.now(),
+        level: 'warn',
+        event: 'legacy_js_proxy_deprecated',
+        module: 'js',
+        message,
+      });
+    } catch (_error) {
+      // a handler's fault never stops the library
+    }
+  }
+
+  private emitCoreLog(event: CoreLogInput) {
+    const logging = this._coreConfig?.logging;
+    if (!logging?.onLog || !logWanted(logging.level, event.level)) {
+      return;
+    }
+    try {
+      logging.onLog({ ts: Date.now(), module: 'js', ...event });
+    } catch (_error) {
+      // a handler's fault never stops the library
+    }
+  }
+
+  // What the poll brought for the developer: log events, access batches and a
+  // request for the eviction policy. A handler that throws is a log event.
+  private async handleCorePoll(poll: RustCorePoll): Promise<void> {
+    const config = this._coreConfig;
+    if (!config) {
+      return;
+    }
+    const { onLog } = config.logging;
+    if (poll.log) {
+      if (onLog) {
+        poll.log.events.forEach((event) => {
+          try {
+            onLog(event);
+          } catch (_error) {
+            // a handler's fault never stops the library
+          }
+        });
+      }
+      if (poll.log.lost > this._logLost) {
+        this._logLost = poll.log.lost;
+        this.emitCoreLog({
+          level: 'warn',
+          event: 'log_lost',
+          lost: poll.log.lost,
+        });
+      }
+    }
+    if (poll.accessBatch?.length && config.cache.onAccessBatch) {
+      try {
+        config.cache.onAccessBatch(poll.accessBatch);
+      } catch (error) {
+        this.emitCoreLog({
+          level: 'warn',
+          event: 'access_batch_handler_threw',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    const request = poll.evictionRequest;
+    if (
+      request &&
+      config.cache.chooseVictims &&
+      !this._handledRequests.includes(request.id)
+    ) {
+      this._handledRequests = [...this._handledRequests.slice(-49), request.id];
+      await answerEviction(request, config.cache.chooseVictims, (event) =>
+        this.emitCoreLog(event)
+      );
+    }
+  }
+
+  private requireCore(): void {
+    if (this._engine !== 'core' || !this._coreConfig) {
+      throw coreError(
+        'NOT_CONFIGURED',
+        'the Rust core is not configured: call configure() first'
+      );
+    }
+  }
+
+  /** The cache key of `url`, and the key rule that shaped it. */
+  async explainKey(url: string): Promise<CoreExplainedKey> {
+    this.requireCore();
+    return explainKeyInCore(url);
+  }
+
+  /** Every cached video, the one used longest ago first. */
+  async dump(): Promise<CoreDumpEntry[]> {
+    this.requireCore();
+    return dumpCore();
+  }
+
+  /** The totals of the cache and of the prefetch. */
+  async status(): Promise<CoreStatus> {
+    this.requireCore();
+    return statusOfCore();
+  }
+
+  /** Deletes the video with `key`, as `dump` lists it: `false` when unknown. */
+  async remove(key: string): Promise<boolean> {
+    this.requireCore();
+    return removeKeyInCore(key);
+  }
+
+  /** Deletes every cached video; resolves with the number of files. */
+  async clear(): Promise<number> {
+    this.requireCore();
+    return clearInCore();
+  }
+
+  /** Prefetches the first videos of `urls`; how many the core took. */
+  async prefetch(urls: string[]): Promise<number> {
+    this.requireCore();
+    return prefetchInCore(urls);
   }
 
   /**
@@ -1252,6 +1652,9 @@ export class CacheManager
       this.holdRustDownloads(poll.busy.map(cacheKeyOfFile));
     }
     poll.reports.forEach((report) => this.applyRustReport(report, sent));
+    if (current && this._engine === 'core') {
+      await this.handleCorePoll(poll);
+    }
     // the core stopped without being told to
     if (current && poll.port !== this._serverState.port) {
       this.unwatchRustCore();
@@ -1413,6 +1816,15 @@ export class CacheManager
     //      original url (INV-01: playback never breaks).
     try {
       if (!isHLSUrl(forUrl)) {
+        // The Rust core also serves a plain MP4 file (REQ-26): the fragment
+        // stays on the player's side, the query goes to the origin.
+        if (this._engine === 'core' && isCorePlainVideoUrl(forUrl)) {
+          return reverseProxyURL(
+            forUrl.replace(/#.*$/, ''),
+            port!,
+            this._proxySecret
+          );
+        }
         return this.fallbackToOrigin(forUrl, 'UNSUPPORTED_URL');
       }
       return reverseProxyURL(forUrl, port!, this._proxySecret);

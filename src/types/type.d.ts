@@ -132,6 +132,112 @@ export interface SessionTaskInterface {
 }
 
 //
+// The Rust core as the default engine: the one configuration object, and what
+// the core hands to the developer's functions.
+export type CoreErrorCode =
+  | 'CORE_MISSING'
+  | 'CORE_INIT_FAILED'
+  | 'OPTION_REMOVED'
+  | 'CONFIG_INVALID'
+  | 'ENGINE_CONFLICT'
+  | 'NOT_CONFIGURED'
+  | 'INVALID_ARGUMENT'
+  | 'CORE_REFUSED';
+
+export type CoreKeyRule =
+  | { rule: 'dropParams' | 'keepParams'; params: string[] }
+  | { rule: 'dropHost'; hosts?: string[] }
+  | { rule: 'keepHost'; hosts: string[] }
+  | { rule: 'replacePathPart'; pattern: string; with: string };
+
+/** A video the core would drop, the one used longest ago first. */
+export interface CoreCandidate {
+  key: string;
+  /** bytes */
+  size: number;
+  count: number;
+  /** the core's own clock, milliseconds */
+  lastAccess: number;
+}
+
+export interface CoreEvictionRequest {
+  id: number;
+  policy: string;
+  capacity: number;
+  entries: number;
+  bytes: number;
+  candidates: CoreCandidate[];
+  /** never chosen: just read or added, in use, or downloading */
+  protected: string[];
+}
+
+export interface CoreAccessBatchItem {
+  key: string;
+  count: number;
+}
+
+export interface CoreLogEvent {
+  ts: number | string;
+  level: 'error' | 'warn' | 'info' | 'debug';
+  event: string;
+  module: string;
+  [field: string]: unknown;
+}
+
+export type CoreLogLevel = 'off' | 'error' | 'warn' | 'info' | 'debug';
+
+export interface CoreConfig {
+  /** Deprecated: serve with the JavaScript proxy. Removed in a later version. */
+  legacyJsProxy?: boolean;
+  cache?: {
+    /** bytes, a whole number from 1; not together with `maxVideos` */
+    maxBytes?: number;
+    /** a whole number of videos from 1 */
+    maxVideos?: number;
+    /** Picks the videos to drop; sync or a promise. Gets the candidates. */
+    chooseVictims?: (
+      candidates: CoreCandidate[],
+      request: CoreEvictionRequest
+    ) => string[] | Promise<string[]>;
+    onAccessBatch?: (batch: CoreAccessBatchItem[]) => void;
+    /**
+     * Keys (as `dump` lists them) the core never evicts: not a candidate, not
+     * deleted by a reply or by the built-in policy. A key that is not cached
+     * is ignored; when every cached video is protected nothing is evicted and
+     * the log says so. At most 10000 keys; a later `configure` replaces the list.
+     */
+    protect?: string[];
+  };
+  prefetch?: {
+    /** videos, 0 to 1000; default 3 */
+    window?: number;
+    /** videos downloading at once, 1 to 16; default 1 */
+    concurrency?: number;
+    /** default true. Has no effect while the provider stops the server in the background. */
+    runInBackground?: boolean;
+  };
+  keyRules?: CoreKeyRule[];
+  logging?: {
+    /** default `off` */
+    level?: CoreLogLevel;
+    /** events kept between polls, 1 to 10000; default 256 */
+    ringSize?: number;
+    /** milliseconds the core waits for `chooseVictims`, 1 to 60000; default 2000 */
+    evictionTimeoutMs?: number;
+    onLog?: (event: CoreLogEvent) => void;
+  };
+  clear?: {
+    /** Empty the cache when the core starts. Default false. */
+    onStart?: boolean;
+  };
+  // Removed: refused with OPTION_REMOVED unless `legacyJsProxy` is true.
+  delegate?: unknown;
+  urlKeyExtractor?: unknown;
+  onAccess?: unknown;
+  onEvict?: unknown;
+}
+
+//
 // Shared cache-asset types (CacheEntry, AssetKind, AssetStatus, Generation, PinCount,
 // PrefetchDistance, PrefetchWindow, PrefetchItem) — canonical definitions in ./cacheAsset.
 export type * from './cacheAsset';

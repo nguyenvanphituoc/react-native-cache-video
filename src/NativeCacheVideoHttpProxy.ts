@@ -113,6 +113,38 @@ export interface Spec extends TurboModule {
   rustIndexStatus(): Promise<string>;
   // Writes the index once more and closes it.
   rustIndexStop(): void;
+  // Loads and starts the core. Resolves true. Rejects with code CORE_MISSING
+  // when the app was built without it and CORE_INIT_FAILED when it is there and
+  // its start-up failed.
+  rustInit(): Promise<boolean>;
+  // Eviction by the developer's policy (rncv_core_eviction_*). Every call
+  // resolves with the core's JSON ({"code":0,…} or a negative code) and rejects
+  // (RUST_CALL_FAILED) for a missing, null or wrong-typed argument, and when the
+  // core cannot answer; none ends the app.
+  rustEvictionStart(timeoutMs: number): Promise<string>;
+  /** `keys` is a JSON array of video keys that are never evicted. */
+  rustEvictionProtect(keys: string): Promise<string>;
+  rustEvictionStop(): void;
+  // `victims` is a JSON array of keys.
+  rustEvictionReply(requestId: number, victims: string): Promise<string>;
+  // {"code":0,"entries":[{key,size,files,count,lastAccess,loose}]}.
+  rustIndexDump(): Promise<string>;
+  // `level`: off, error, warn, info or debug; `ringSize` 1 to 10000.
+  rustLogConfigure(level: string, ringSize: number): Promise<string>;
+  // Prefetch: the window (0 to 1000), the videos at once (1 to 16), and whether
+  // it goes on in the background. The core forgets these at each serve.
+  rustPrefetchConfigure(
+    window: number,
+    concurrency: number,
+    background: boolean
+  ): Promise<string>;
+  // `addresses` is a JSON array of strings.
+  rustPrefetch(addresses: string): Promise<string>;
+  rustPrefetchAppState(background: boolean): Promise<string>;
+  rustPrefetchStatus(): Promise<string>;
+  // `rules` is a JSON array of key rules; `[]` puts none in force.
+  rustKeyRules(rules: string): Promise<string>;
+  rustExplainKey(address: string): Promise<string>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('CacheVideoHttpProxy');

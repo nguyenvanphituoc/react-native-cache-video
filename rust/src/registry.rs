@@ -12,6 +12,7 @@ use std::fmt::Write;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::index::{Hold, Index, NewFile};
+use crate::log;
 
 #[derive(Default)]
 pub struct Journal(Mutex<State>);
@@ -172,12 +173,14 @@ impl Journal {
     pub(crate) fn found(&self, file: &str, bytes: u64, total: Option<u64>) {
         let mut state = self.lock();
         // A file the index lists keeps its video; only a stranger is taken in.
-        if state
-            .index
-            .as_ref()
-            .is_some_and(|index| index.owner_of(file).is_some())
-        {
-            return;
+        // A file that is a video of its own (an MP4) read from disk is a use.
+        if let Some(index) = &state.index {
+            if let Some(owner) = index.owner_of(file) {
+                if owner == file {
+                    index.access(&owner);
+                }
+                return;
+            }
         }
         let name = state.current.clone();
         let video = state.videos.entry(name.clone()).or_default();
@@ -264,7 +267,32 @@ impl Journal {
             reports.extend(index.take_reports());
         }
         let reports = array(reports.into_iter());
-        format!("{{\"port\":{port},\"busy\":{busy},\"reports\":{reports}}}")
+        let (request, batch) = state.index.as_ref().map_or_else(
+            || (None, Vec::new()),
+            |index| (index.take_eviction_request(), index.take_access_batch()),
+        );
+        let (events, lost) = log::take_events();
+        // A member is there when it has something to say.
+        let mut more = String::new();
+        if let Some(request) = request {
+            let _ = write!(more, ",\"evictionRequest\":{request}");
+        }
+        if !batch.is_empty() {
+            let batch = array(
+                batch
+                    .iter()
+                    .map(|(key, count)| format!("{{\"key\":{},\"count\":{count}}}", quoted(key))),
+            );
+            let _ = write!(more, ",\"accessBatch\":{batch}");
+        }
+        if !events.is_empty() || lost > 0 {
+            let _ = write!(
+                more,
+                ",\"log\":{{\"events\":[{}],\"lost\":{lost}}}",
+                events.join(",")
+            );
+        }
+        format!("{{\"port\":{port},\"busy\":{busy},\"reports\":{reports}{more}}}")
     }
 }
 

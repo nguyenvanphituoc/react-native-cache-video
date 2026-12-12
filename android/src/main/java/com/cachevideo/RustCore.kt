@@ -57,4 +57,34 @@ internal object RustCore {
   external fun indexStatus(): String?
 
   external fun indexStop()
+
+  // Eviction by the developer's policy, the dump, the log, the prefetch and the
+  // key rules: the rncv_core_* calls of the same names. Each returns the core's
+  // JSON, or null on a fault. `background` is non-zero for true.
+
+  external fun evictionStart(timeoutMs: Double): String?
+
+  /** `keys` is a JSON array of video keys that are never evicted. */
+  external fun evictionProtect(keys: String): String?
+
+  external fun evictionStop()
+
+  /** `victims` is a JSON array of keys. */
+  external fun evictionReply(requestId: Double, victims: String): String?
+
+  external fun indexDump(): String?
+
+  external fun logConfigure(level: String, ringSize: Double): String?
+
+  external fun prefetchConfigure(window: Double, concurrency: Double, background: Int): String?
+
+  external fun prefetch(addresses: String): String?
+
+  external fun prefetchAppState(background: Int): String?
+
+  external fun prefetchStatus(): String?
+
+  external fun keyRules(rules: String): String?
+
+  external fun explainKey(address: String): String?
 }

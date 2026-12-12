@@ -29,6 +29,11 @@ import Video, { type VideoRef } from 'react-native-video';
 import { badValuesRequested, callWithBadValues } from './components/BadValues';
 import CacheControls from './components/CacheControls';
 import {
+  CoreOnlyScreen,
+  coreOnlyRequested,
+  type CoreOnlyRun,
+} from './components/CoreOnlyPanel';
+import {
   CompareScenario,
   compareRequested,
   type CompareRun,
@@ -602,6 +607,7 @@ function CompareRunScreen({ core }: CompareRun) {
 
 type Mode =
   | { kind: 'bad-values' }
+  | { kind: 'core-only'; run: CoreOnlyRun }
   | { kind: 'compare'; run: CompareRun }
   | { kind: 'index'; args: IndexArgs }
   | { kind: 'release'; run: Run }
@@ -610,6 +616,10 @@ type Mode =
 async function modeRequested(): Promise<Mode> {
   if (await badValuesRequested()) {
     return { kind: 'bad-values' };
+  }
+  const coreOnly = await coreOnlyRequested();
+  if (coreOnly) {
+    return { kind: 'core-only', run: coreOnly };
   }
   const compare = await compareRequested();
   if (compare) {
@@ -633,6 +643,9 @@ export default function App() {
   }
   if (mode.kind === 'bad-values') {
     return <BadValuesRun />;
+  }
+  if (mode.kind === 'core-only') {
+    return <CoreOnlyScreen run={mode.run} />;
   }
   if (mode.kind === 'compare') {
     return <CompareRunScreen core={mode.run.core} />;

@@ -181,9 +181,9 @@ async fn whole_body(mut answer: reqwest::Response) -> Result<Bytes, Response<Bod
 
 fn playlist_text(body: &[u8]) -> Option<&str> {
     let text = std::str::from_utf8(body).ok()?;
-    text.trim_start_matches('\u{feff}')
-        .starts_with("#EXTM3U")
-        .then_some(text)
+    // One byte order mark may open the file; the text goes on without it.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.starts_with("#EXTM3U").then_some(text)
 }
 
 /// A successful answer that is no playlist is passed on as it is.

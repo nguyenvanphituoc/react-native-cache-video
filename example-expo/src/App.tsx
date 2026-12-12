@@ -26,6 +26,11 @@ import {
 import Video, { type VideoRef } from 'react-native-video';
 
 import CacheControls from './components/CacheControls';
+import {
+  CoreOnlyScreen,
+  coreOnlyRequested,
+  type CoreOnlyRun,
+} from './components/CoreOnlyPanel';
 import ReadinessIndicator from './components/ReadinessIndicator';
 import SingleVideo from './components/SingleVideo';
 import SourcePicker, { SOURCES, type Source } from './components/SourcePicker';
@@ -530,12 +535,17 @@ function ReleaseRun({ core }: Run) {
 export default function App() {
   const [run, setRun] = React.useState<Run | null>();
   const [index, setIndex] = React.useState<IndexArgs | null>();
+  const [coreOnly, setCoreOnly] = React.useState<CoreOnlyRun | null>();
   React.useEffect(() => {
+    coreOnlyRequested().then(setCoreOnly, () => setCoreOnly(null));
     indexRun().then(setIndex, () => setIndex(null));
     releaseRun().then(setRun, () => setRun(null));
   }, []);
-  if (run === undefined || index === undefined) {
+  if (run === undefined || index === undefined || coreOnly === undefined) {
     return null;
+  }
+  if (coreOnly) {
+    return <CoreOnlyScreen run={coreOnly} />;
   }
   if (index) {
     return <IndexRunScreen args={index} />;

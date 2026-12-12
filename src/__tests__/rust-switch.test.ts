@@ -66,7 +66,10 @@ const VIDEO = 'https://cdn.example.com/hls/index.m3u8?token=t';
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** One `<CacheManagerProvider>`: rendered, with its effects still to run. */
-function renderProvider(props: { rustPlayback?: boolean }) {
+function renderProvider(props: {
+  rustPlayback?: boolean;
+  config?: { legacyJsProxy: boolean };
+}) {
   const slots: Slot[] = [];
   let effects: Array<() => void> = [];
   const render = (next = props) => {
@@ -88,7 +91,10 @@ function renderProvider(props: { rustPlayback?: boolean }) {
   return { manager, commit, update, unmount };
 }
 
-function mount(props: { rustPlayback?: boolean }) {
+function mount(props: {
+  rustPlayback?: boolean;
+  config?: { legacyJsProxy: boolean };
+}) {
   const provider = renderProvider(props);
   provider.commit();
   return provider;
@@ -139,7 +145,9 @@ describe('rustPlayback', () => {
   });
 
   it.each([
-    ['unset', {}],
+    // with no props at all the core serves (REQ-16.6, core-default.test.ts):
+    // the JavaScript proxy is asked for with the legacy flag
+    ['legacyJsProxy', { config: { legacyJsProxy: true } }],
     ['false', { rustPlayback: false }],
   ])('%s: the JavaScript proxy serves', async (_name, props) => {
     const { manager } = mount(props);

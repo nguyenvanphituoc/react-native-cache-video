@@ -8,7 +8,23 @@
 //   node scripts/release/report-check.mjs notes       package.json, CHANGELOG.md, README.md
 //   node scripts/release/report-check.mjs index       docs/baseline/rust-index-matrix.md
 //   node scripts/release/report-check.mjs index-docs  README.md, CHANGELOG.md, rust/README.md
+//   node scripts/release/report-check.mjs only-perf   docs/baseline/rust-only-perf.md
+//   node scripts/release/report-check.mjs only-cells  docs/baseline/rust-only-matrix.md
+//   node scripts/release/report-check.mjs only-docs   README.md, CHANGELOG.md, rust/README.md, docs/migration-rust-core.md
 //   node scripts/release/report-check.mjs self-test   each check fails when it should
+//
+// only-perf, "Figures": | measurement | platform | engine | thread | figure | unit | runs | label |
+//   time to first byte (ms) and prefetch speed (segments/s), each for the JavaScript proxy (`js`) and the
+//   core, with the JavaScript thread idle and busy, on both platforms. A figure is a number with its unit, at
+//   least 3 runs, labelled `virtual-device`, or `not accepted: <reason>`. "Bar": idle is not worse for the core.
+//   "Eviction round trip": | platform | figure | unit | runs | label | timeout | more than half the timeout |
+//   and a sentence that the JavaScript proxy figure is taken after its prefetch call resolved and the files exist
+// only-cells, "Cells" and "Observations" as the other matrices; every observation of the core-only run for each
+//   app and platform is `accepted` with its evidence or `not accepted` with its reason.
+// only-docs: each document states the default engine first, the removed options with their replacements, the
+//   provider default (no `config` runs the core), `cache.protect` and what was not measured (the oldest
+//   supported systems, real phones), before any claim of improvement; no claim of improvement
+//   comes without a measured figure.
 //
 // index, "Cells":         | cell | app | platform | system | result | evidence or reason |
 //        "Observations":  | observation | app | platform | result | evidence or reason |
@@ -435,6 +451,279 @@ function checkIndexDocs({ readme, changelog, rust }) {
   return problems;
 }
 
+
+// --- the core as the default engine ---------------------------------------------
+
+const ONLY_MEASUREMENTS = [
+  ['time to first byte', 'ms', 'lower'],
+  ['prefetch speed', 'segments/s', 'higher'],
+];
+
+function checkOnlyPerf(text) {
+  const problems = [];
+  const figures = table(text, 'Figures');
+  const bar = table(text, 'Bar');
+  const trips = table(text, 'Eviction round trip');
+  if (!figures || !bar || !trips) {
+    return ['the report needs a "Figures", a "Bar" and an "Eviction round trip" table'];
+  }
+  const value = new Map();
+  const judgeFigure = (name, row, unit) => {
+    if (/^not (measured|accepted):\s*\S/i.test(row.figure)) {
+      return undefined;
+    }
+    if (row.figure === '' || Number.isNaN(Number(row.figure))) {
+      problems.push(`${name}: neither a number nor "not accepted: <reason>"`);
+      return undefined;
+    }
+    if (row.unit !== unit) {
+      problems.push(`${name}: the unit is "${row.unit}", it has to be ${unit}`);
+    }
+    if (!(Number(row.runs) >= 3)) {
+      problems.push(`${name}: ${row.runs || 'no'} runs, at least 3 are needed`);
+    }
+    if (row.label !== 'virtual-device') {
+      problems.push(`${name}: not labelled virtual-device`);
+    }
+    return Number(row.figure);
+  };
+  for (const [measurement, unit, better] of ONLY_MEASUREMENTS) {
+    for (const platform of PLATFORMS) {
+      for (const thread of ['idle', 'busy']) {
+        for (const engine of ['js', 'core']) {
+          const name = `${measurement} ${platform} ${engine} ${thread}`;
+          const row = figures.find(
+            (r) =>
+              r.measurement.toLowerCase() === measurement &&
+              r.platform === platform &&
+              r.engine === engine &&
+              r.thread === thread
+          );
+          if (!row) {
+            problems.push(`${name}: missing`);
+            continue;
+          }
+          const found = judgeFigure(name, row, unit);
+          if (found !== undefined) {
+            value.set(name, found);
+          }
+        }
+      }
+      const pair = bar.find(
+        (r) => r.measurement.toLowerCase() === measurement && r.platform === platform && r.thread === 'idle'
+      );
+      if (!pair) {
+        problems.push(`bar ${measurement} ${platform}: missing`);
+        continue;
+      }
+      const js = value.get(`${measurement} ${platform} js idle`);
+      const core = value.get(`${measurement} ${platform} core idle`);
+      const said = pair['meets the bar'].toLowerCase();
+      if (js === undefined || core === undefined) {
+        if (said !== 'n/a') {
+          problems.push(`bar ${measurement} ${platform}: a figure is missing, so the answer must be n/a`);
+        }
+        continue;
+      }
+      const meets = better === 'lower' ? core <= js : core >= js;
+      if (said !== (meets ? 'yes' : 'no')) {
+        problems.push(`bar ${measurement} ${platform}: the core ${core}, the JavaScript proxy ${js}, but the report says "${said}"`);
+      }
+    }
+  }
+  for (const platform of PLATFORMS) {
+    const row = trips.find((r) => r.platform === platform);
+    if (!row) {
+      problems.push(`eviction round trip ${platform}: missing`);
+      continue;
+    }
+    const found = judgeFigure(`eviction round trip ${platform}`, row, 'ms');
+    const timeout = Number(row.timeout);
+    if (!(timeout > 0)) {
+      problems.push(`eviction round trip ${platform}: the timeout is not stated`);
+    } else if (found !== undefined) {
+      const said = row['more than half the timeout'].toLowerCase();
+      if (said !== (found > timeout / 2 ? 'yes' : 'no')) {
+        problems.push(`eviction round trip ${platform}: ${found} ms of ${timeout} ms, but the report says "${said}"`);
+      }
+    }
+  }
+  // REQ-23.6: the JavaScript proxy's figure is taken once its call resolved and the files exist
+  if (!/after[^.]*(preCacheFor|prefetch call|call)[^.]*(resolved|returned)[^.]*files[^.]*(exist|written)/i.test(text)) {
+    problems.push('the report does not say that the JavaScript proxy figure is taken after its prefetch call resolved and the files exist');
+  }
+  problems.push(...gainClaims('rust-only-perf.md', text));
+  return problems;
+}
+
+const ONLY_OBSERVATIONS = [
+  'hls plays',
+  'mp4 plays',
+  'mp4 through the core',
+  'policy picks victims',
+  'protect keeps a video',
+  'fallback event with js busy',
+  'log shown',
+  'dump shown',
+  'explainkey shown',
+  'option removed banner',
+  'background then foreground',
+  'kill and reopen',
+];
+
+function checkOnlyCells(text) {
+  const problems = [];
+  const cells = table(text, 'Cells');
+  const observations = table(text, 'Observations');
+  if (!cells || !observations) {
+    return ['the report needs a "Cells" and an "Observations" table'];
+  }
+  const judge = (kind, row, name) => {
+    const result = row.result.toLowerCase();
+    if (result === 'accepted') {
+      if (!evidenceExists(row['evidence or reason'])) {
+        problems.push(`${kind} ${name}: accepted, and names no stored evidence`);
+      }
+    } else if (result === 'not accepted') {
+      if (!row['evidence or reason'].trim()) {
+        problems.push(`${kind} ${name}: not accepted, and gives no reason`);
+      }
+    } else {
+      problems.push(`${kind} ${name}: result is "${row.result}", not accepted or not accepted`);
+    }
+  };
+  for (const app of ['example', 'example-expo']) {
+    for (const platform of PLATFORMS) {
+      for (const system of ['newest', 'oldest']) {
+        const name = `${app} ${platform} ${system}`;
+        const row = cells.find((r) => r.app === app && r.platform === platform && r.system === system);
+        if (!row) {
+          problems.push(`cell ${name} is missing`);
+          continue;
+        }
+        judge('cell', row, name);
+        if (system === 'oldest' && row.result.toLowerCase() === 'accepted') {
+          problems.push(`cell ${name}: no virtual device of the oldest system is installed, so it cannot be accepted`);
+        }
+      }
+      for (const what of ONLY_OBSERVATIONS) {
+        const name = `${what} ${app} ${platform}`;
+        const row = observations.find(
+          (r) => r.observation.toLowerCase() === what && r.app === app && r.platform === platform
+        );
+        if (!row) {
+          problems.push(`observation "${what}" of ${app} on ${platform} is missing`);
+          continue;
+        }
+        judge('observation', row, name);
+        // a cell that was not accepted cannot hold an accepted observation
+        const cell = cells.find((r) => r.app === app && r.platform === platform && r.system === 'newest');
+        if (cell?.result.toLowerCase() === 'not accepted' && row.result.toLowerCase() === 'accepted') {
+          problems.push(`observation ${name}: accepted, but its cell is not accepted`);
+        }
+      }
+    }
+  }
+  if (!observations.some((r) => /real iphone and android phone/i.test(r.observation) && r.result.toLowerCase() === 'not accepted')) {
+    problems.push('the row "real iPhone and Android phone" must be not accepted');
+  }
+  return problems;
+}
+
+// A sentence that claims an improvement and holds no measured figure, no
+// refusal to claim it ("no gain is claimed", "not measured") and no condition.
+const GAIN = /\b(faster|quicker|speed(s|ed)?[ -]?ups?|improv\w*|gains?|better|lower (latency|memory)|reduc\w*|outperform\w*|more efficient)\b/i;
+const REFUSAL = /\b(no|not|never|nor|none|without|cannot|neither|n't|unless|whether|if)\b/i;
+const FIGURE = /\d+(\.\d+)?\s?(ms|MB|MiB|%|s\b|segments\/s|MB\/s)/;
+
+function sentencesOf(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split(/(?<=[.!?])\s+|\n\s*\n|\n(?=\s*[-*|#>])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+}
+
+function gainClaims(name, text) {
+  return sentencesOf(text)
+    .filter((sentence) => GAIN.test(sentence) && !REFUSAL.test(sentence) && !FIGURE.test(sentence))
+    .map((sentence) => `${name}: claims an improvement with no measured figure: "${sentence.slice(0, 100)}"`);
+}
+
+const ONLY_BEGIN = '<!-- rust-only:start -->';
+const ONLY_END = '<!-- rust-only:end -->';
+const REMOVED_OPTIONS = ['delegate', 'urlKeyExtractor', 'onAccess', 'onEvict'];
+const REPLACEMENTS = ['chooseVictims', 'keyRules', 'onAccessBatch', 'legacyJsProxy', 'OPTION_REMOVED'];
+
+function checkOnlyScope(name, text, whole = false) {
+  const problems = [];
+  let block = text;
+  let before = '';
+  if (!whole) {
+    const start = text.indexOf(ONLY_BEGIN);
+    const end = text.indexOf(ONLY_END);
+    if (start < 0 || end < start) {
+      return [`${name}: no statement between ${ONLY_BEGIN} and ${ONLY_END}`];
+    }
+    block = text.slice(start + ONLY_BEGIN.length, end);
+    before = text.slice(0, start);
+  }
+  const at = (pattern) => block.search(pattern);
+  const def = at(/Rust core is the default engine/i);
+  const removed = at(/OPTION_REMOVED/);
+  if (def < 0) {
+    problems.push(`${name}: does not say that the Rust core is the default engine`);
+  }
+  for (const option of REMOVED_OPTIONS) {
+    if (!block.includes(`\`${option}\``)) {
+      problems.push(`${name}: does not name the removed option ${option}`);
+    }
+  }
+  for (const replacement of REPLACEMENTS) {
+    if (!block.includes(replacement)) {
+      problems.push(`${name}: does not name ${replacement}`);
+    }
+  }
+  if (!(/(without|no) `config`[^.]*Rust core/i.test(block) && /provider/i.test(block)) || /(without|no) `config`[^.]*still serves with the JavaScript proxy/i.test(block)) {
+    problems.push(`${name}: does not state the provider default (a provider with no \`config\` runs the Rust core)`);
+  }
+  if (!block.includes('cache.protect')) {
+    problems.push(`${name}: does not name cache.protect`);
+  }
+  if (!/not measured/i.test(block)) {
+    problems.push(`${name}: does not say what was not measured`);
+  } else if (!(/oldest supported/i.test(block) && /real phones?/i.test(block))) {
+    problems.push(`${name}: does not name the oldest supported systems and real phones as not measured`);
+  }
+  if (def >= 0 && removed >= 0 && def > removed) {
+    problems.push(`${name}: the removed options come before the default engine`);
+  }
+  const claim = block.search(new RegExp(GAIN.source, 'i'));
+  if (claim >= 0 && !REFUSAL.test(block.slice(Math.max(0, claim - 80), claim + 80)) && (def > claim || removed > claim)) {
+    problems.push(`${name}: a claim of improvement comes before the default and the removed options`);
+  }
+  if (!whole && gainClaims(name, before).length > 0) {
+    problems.push(`${name}: a claim of improvement comes before the statement of the default engine`);
+  }
+  problems.push(...gainClaims(name, block));
+  return problems;
+}
+
+function checkOnlyDocs({ readme, changelog, rust, migration }) {
+  const [, newest = ''] = changelog.split(/^##\s/m);
+  const problems = [
+    ...checkOnlyScope('README.md', readme),
+    ...checkOnlyScope('CHANGELOG.md', changelog.includes(ONLY_BEGIN) ? changelog : newest),
+    ...checkOnlyScope('rust/README.md', rust),
+    ...checkOnlyScope('docs/migration-rust-core.md', migration, true),
+  ];
+  const beforeRead = rust.split(/^##+ Read this before/m)[0];
+  if (!beforeRead.includes(ONLY_BEGIN)) {
+    problems.push('rust/README.md: the statement is not before "Read this before turning it on"');
+  }
+  return problems;
+}
+
 // --- self-test ------------------------------------------------------------------
 
 const cellRows = (override = {}) =>
@@ -546,6 +835,77 @@ const indexDocs = ({ readme = SCOPE_TEXT, changelog = SCOPE_TEXT, rust = SCOPE_T
   rust: `# The Rust core\n\n${rust}\n\n## Read this before turning it on\n\nThe limit holds while JavaScript is busy.\n`,
 });
 
+
+// --- the core as the default engine: fabricated reports --------------------------
+
+const onlyFigureRows = ({ drop, unit = 'ms', runs = 3, label = 'virtual-device', core = 100, missing } = {}) =>
+  ONLY_MEASUREMENTS.flatMap(([measurement, u]) =>
+    PLATFORMS.flatMap((platform) =>
+      ['idle', 'busy'].flatMap((thread) =>
+        ['js', 'core'].map((engine) => {
+          const key = `${measurement} ${platform} ${engine} ${thread}`;
+          if (key === drop) {
+            return undefined;
+          }
+          const figure = key === missing ? 'not accepted: the emulator did not boot' : engine === 'core' ? core : 100;
+          return `| ${measurement} | ${platform} | ${engine} | ${thread} | ${figure} | ${unit === 'ms' ? u : unit} | ${runs} | ${label} |`;
+        })
+      )
+    )
+  )
+    .filter(Boolean)
+    .join('\n');
+
+const onlyBarRows = (core = 100) =>
+  ONLY_MEASUREMENTS.flatMap(([measurement, , better]) =>
+    PLATFORMS.map((platform) => {
+      const meets = better === 'lower' ? core <= 100 : core >= 100;
+      return `| ${measurement} | ${platform} | idle | 100 | ${core} | ${meets ? 'yes' : 'no'} | |`;
+    })
+  ).join('\n');
+
+const ONLY_TAKEN = 'The JavaScript proxy figure is taken after its preCacheFor call resolved and the files exist.';
+const onlyPerfText = ({ figures = onlyFigureRows(), bar = onlyBarRows(), trips, taken = ONLY_TAKEN } = {}) =>
+  `## Figures\n\n| measurement | platform | engine | thread | figure | unit | runs | label |\n|---|---|---|---|---|---|---|---|\n${figures}\n\n` +
+  `## Bar\n\n| measurement | platform | thread | js proxy | core | meets the bar | note |\n|---|---|---|---|---|---|---|\n${bar}\n\n` +
+  `## Eviction round trip\n\n| platform | figure | unit | runs | label | timeout | more than half the timeout |\n|---|---|---|---|---|---|---|\n` +
+  `${trips ?? PLATFORMS.map((platform) => `| ${platform} | 40 | ms | 3 | virtual-device | 2000 | no |`).join('\n')}\n\n` +
+  `## How each figure is taken\n\n${taken}\n`;
+
+const onlyCellRows = (override = {}) =>
+  ['example', 'example-expo']
+    .flatMap((app) =>
+      PLATFORMS.flatMap((platform) => [
+        `| c | ${app} | ${platform} | newest | accepted | artifacts/acceptance/20261212T000000Z-rust-only-cell |`,
+        `| c | ${app} | ${platform} | oldest | not accepted | no virtual device of the oldest system is installed |`,
+      ])
+    )
+    .map((row) => override[row] ?? row)
+    .join('\n');
+
+const onlyObservationRows = (skip = '') =>
+  ['example', 'example-expo']
+    .flatMap((app) =>
+      PLATFORMS.flatMap((platform) =>
+        ONLY_OBSERVATIONS.map(
+          (what) => `| ${what} | ${app} | ${platform} | accepted | artifacts/acceptance/20261212T000000Z-rust-only-cell |`
+        )
+      )
+    )
+    .filter((row) => !skip || !row.startsWith(`| ${skip} | example |`))
+    .concat('| real iPhone and Android phone | | | not accepted | cut at betting |')
+    .join('\n');
+
+const onlyCellsText = ({ cells = onlyCellRows(), observations = onlyObservationRows() } = {}) =>
+  `## Cells\n\n| cell | app | platform | system | result | evidence or reason |\n|---|---|---|---|---|---|\n${cells}\n\n` +
+  `## Observations\n\n| observation | app | platform | result | evidence or reason |\n|---|---|---|---|---|\n${observations}\n`;
+
+const ONLY_STATEMENT =
+  'The Rust core is the default engine of `configure`. These options are removed and refused with `OPTION_REMOVED`: `delegate` (use `chooseVictims`), ' +
+  '`urlKeyExtractor` (use `keyRules`), `onAccess` (use `onAccessBatch`) and `onEvict` (use the log). `legacyJsProxy` keeps the old ones. ' +
+  'A provider with no `config` runs the Rust core; `cache.protect` keeps videos from eviction. The oldest supported systems and real phones are not measured.';
+const onlyDoc = (text = ONLY_STATEMENT, after = '') => `# Library\n\n${ONLY_BEGIN}\n${text}\n${ONLY_END}\n\n${after}\n`;
+
 function selfTest() {
   const failures = [];
   // the fabricated runs are not on this machine: any named run exists
@@ -632,6 +992,32 @@ function selfTest() {
     false,
     'the documents do not say'
   );
+
+  expect('a complete core-only performance report', checkOnlyPerf(onlyPerfText()), true);
+  expect('a core-only report with a missing figure', checkOnlyPerf(onlyPerfText({ figures: onlyFigureRows({ drop: 'prefetch speed ios core busy' }) })), false, 'missing');
+  expect('a core-only figure with no unit', checkOnlyPerf(onlyPerfText({ figures: onlyFigureRows({ unit: '' }) })), false, 'the unit is');
+  expect('a core-only figure of one run', checkOnlyPerf(onlyPerfText({ figures: onlyFigureRows({ runs: 1 }) })), false, 'at least 3');
+  expect('a core-only figure of a cell not run', checkOnlyPerf(onlyPerfText({ figures: onlyFigureRows({ missing: 'time to first byte ios core idle' }), bar: onlyBarRows().replace('| time to first byte | ios | idle | 100 | 100 | yes |', '| time to first byte | ios | idle | 100 | | n/a |') })), true);
+  expect('a core-only bar that calls a worse figure fine', checkOnlyPerf(onlyPerfText({ figures: onlyFigureRows({ core: 150 }), bar: onlyBarRows(100) })), false, 'but the report says');
+  expect('a round trip over half the timeout that says no', checkOnlyPerf(onlyPerfText({ trips: PLATFORMS.map((platform) => `| ${platform} | 1500 | ms | 3 | virtual-device | 2000 | no |`).join('\n') })), false, 'but the report says');
+  expect('a core-only report that does not say when the JavaScript figure is taken', checkOnlyPerf(onlyPerfText({ taken: 'The figure is the median.' })), false, 'after its prefetch call resolved');
+  expect('a complete core-only matrix', checkOnlyCells(onlyCellsText()), true);
+  expect('a core-only matrix with a missing cell', checkOnlyCells(onlyCellsText({ cells: onlyCellRows().split('\n').slice(1).join('\n') })), false, 'is missing');
+  expect('a core-only matrix with a missing observation', checkOnlyCells(onlyCellsText({ observations: onlyObservationRows('kill and reopen') })), false, 'is missing');
+  expect('a core-only matrix that accepts a cell with no evidence', checkOnlyCells(onlyCellsText({ cells: onlyCellRows().replace('artifacts/acceptance/20261212T000000Z-rust-only-cell', '') })), false, 'names no stored evidence');
+  expect('a core-only matrix that accepts an observation of a cell not accepted', checkOnlyCells(onlyCellsText({ cells: onlyCellRows().replace('| newest | accepted | artifacts/acceptance/20261212T000000Z-rust-only-cell', '| newest | not accepted | the emulator did not boot') })), false, 'its cell is not accepted');
+  expect('documents that state the default engine first', checkOnlyScope('doc', onlyDoc()), true);
+  expect('a document with no statement', checkOnlyScope('doc', '# Library\n\nText.\n'), false, 'no statement between');
+  expect('a document that claims a gain with no figure', checkOnlyScope('doc', onlyDoc(`${ONLY_STATEMENT} The core is faster than the JavaScript proxy.`)), false, 'claims an improvement with no measured figure');
+  expect('a document that claims a gain with a figure', checkOnlyScope('doc', onlyDoc(`${ONLY_STATEMENT} The core answers in 40 ms where the JavaScript proxy answers in 90 ms, on an emulator.`)), true);
+  expect('a document that claims a gain before the default engine', checkOnlyScope('doc', `# Library\n\nThe core is faster than the proxy.\n\n${ONLY_BEGIN}\n${ONLY_STATEMENT}\n${ONLY_END}\n`), false, 'claim of improvement');
+  expect('a document that leaves out the caveat', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('A provider with no `config` runs the Rust core; ', ''))), false, 'provider default');
+  expect('a document that says a provider with no config serves with the JavaScript proxy', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('runs the Rust core', 'still serves with the JavaScript proxy'))), false, 'provider default');
+  expect('a document that leaves out cache.protect', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('`cache.protect`', '`something`'))), false, 'cache.protect');
+  expect('a document that leaves out what was not measured', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('are not measured', 'are unknown'))), false, 'not measured');
+  expect('a document that leaves out the oldest systems', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('The oldest supported systems and real phones', 'Real phones'))), false, 'oldest supported');
+  expect('a document that leaves out a removed option', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('`onEvict`', '`something`'))), false, 'onEvict');
+  expect('a document that puts the removed options first', checkOnlyScope('doc', onlyDoc(`These options are refused with OPTION_REMOVED. ${ONLY_STATEMENT}`)), false, 'before the default engine');
   expect('notes that match', checkNotes(notesFiles('0.6.0', '0.6.0')), true);
   expect('a changelog of another version', checkNotes(notesFiles('0.6.0', '0.5.3')), false, 'package.json is');
   expect('a package of another version', checkNotes(notesFiles('0.5.3', '0.5.3')), false, 'not 0.6.0');
@@ -650,13 +1036,15 @@ const REPORTS = {
   comparison: ['docs/baseline/rust-release-comparison.md', checkComparison],
   security: ['docs/baseline/rust-security-test.md', checkSecurity],
   index: ['docs/baseline/rust-index-matrix.md', checkIndexMatrix],
+  'only-perf': ['docs/baseline/rust-only-perf.md', checkOnlyPerf],
+  'only-cells': ['docs/baseline/rust-only-matrix.md', checkOnlyCells],
 };
 
 const [kind] = process.argv.slice(2);
 if (kind === 'self-test') {
   selfTest();
   console.log('PASS report-check self-test');
-} else if (kind === 'notes' || kind === 'index-docs' || kind in REPORTS) {
+} else if (kind === 'notes' || kind === 'index-docs' || kind === 'only-docs' || kind in REPORTS) {
   let problems;
   try {
     problems =
@@ -664,7 +1052,14 @@ if (kind === 'self-test') {
         ? checkNotes({ pkg: read('package.json'), changelog: read('CHANGELOG.md'), readme: read('README.md') })
         : kind === 'index-docs'
           ? checkIndexDocs({ readme: read('README.md'), changelog: read('CHANGELOG.md'), rust: read('rust/README.md') })
-          : REPORTS[kind][1](read(REPORTS[kind][0]));
+          : kind === 'only-docs'
+            ? checkOnlyDocs({
+                readme: read('README.md'),
+                changelog: read('CHANGELOG.md'),
+                rust: read('rust/README.md'),
+                migration: read('docs/migration-rust-core.md'),
+              })
+            : REPORTS[kind][1](read(REPORTS[kind][0]));
   } catch (error) {
     console.log(`NOT RUN report-check ${kind}: ${error.message}`);
     process.exit(2);
@@ -677,6 +1072,6 @@ if (kind === 'self-test') {
   }
   console.log(`PASS report-check ${kind}`);
 } else {
-  console.error('usage: report-check.mjs matrix|comparison|security|notes|index|index-docs|self-test');
+  console.error('usage: report-check.mjs matrix|comparison|security|notes|index|index-docs|only-perf|only-cells|only-docs|self-test');
   process.exit(2);
 }

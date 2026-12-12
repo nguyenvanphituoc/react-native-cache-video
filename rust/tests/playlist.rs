@@ -199,3 +199,58 @@ fn serves_a_playlist_that_cannot_be_written() {
         .contains("__hls_origin_url"));
     assert_eq!(folder.names(), ["not-a-folder"]);
 }
+
+#[test]
+fn parses_a_playlist_that_starts_with_a_byte_order_mark() {
+    const BOM: &str = "\u{feff}";
+    const MEDIA: &str =
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg000.ts\n#EXT-X-ENDLIST\n";
+    let origin = Upstream::new(|head, stream| {
+        let body = match head.split(['/', '.']).nth(1) {
+            Some("bom") => format!("{BOM}{MEDIA}"),
+            Some("only") => format!("{BOM}#EXTM3U\n"),
+            Some("middle") => format!("#EXTM3U\n{BOM}seg000.ts\n"),
+            Some("seg000") => "segment".to_string(),
+            // EF BB, then a letter: not UTF-8, so not a playlist.
+            _ => return respond(stream, 200, "", b"\xef\xbbA#EXTM3U\nseg000.ts\n"),
+        };
+        respond(stream, 200, "", body.as_bytes());
+    });
+    let folder = Folder::new();
+    let server = caching(folder.0.clone());
+    let port = server.port();
+
+    // The segments are listed and rewritten; the mark is not passed on.
+    let (status, kind, body) = fetch(port, &origin.url("/bom.m3u8"));
+    assert_eq!((status, kind.as_deref()), (200, Some(TYPE)));
+    let segment = through(port, origin.port, "/seg000.ts", "");
+    assert_eq!(
+        String::from_utf8(body).unwrap(),
+        MEDIA.replace("seg000.ts", &segment)
+    );
+    // The listed segment is fetched.
+    let target = segment
+        .strip_prefix(&format!("http://127.0.0.1:{port}"))
+        .unwrap();
+    let (status, body) = Player::ask(port, "GET", target, "").whole();
+    assert_eq!((status, body.as_slice()), (200, &b"segment"[..]));
+    // The file keeps the origin's text, mark included.
+    let stored = std::fs::read(folder.file(&origin.url("/bom.m3u8"))).unwrap();
+    assert_eq!(stored, format!("{BOM}{MEDIA}").as_bytes());
+
+    // Only the mark and the header: nothing is listed, nothing crashes.
+    let (status, kind, body) = fetch(port, &origin.url("/only.m3u8"));
+    assert_eq!((status, kind.as_deref()), (200, Some(TYPE)));
+    assert_eq!(String::from_utf8(body).unwrap(), "#EXTM3U\n");
+
+    // A mark inside the file is no mark: that line is not the segment.
+    let (status, _, body) = fetch(port, &origin.url("/middle.m3u8"));
+    assert_eq!(status, 200);
+    assert!(!String::from_utf8(body).unwrap().contains(&segment));
+
+    // EF BB and a letter: no playlist, passed on as it is.
+    let (status, kind, body) = fetch(port, &origin.url("/broken.m3u8"));
+    assert_eq!(status, 200);
+    assert_ne!(kind.as_deref(), Some(TYPE));
+    assert_eq!(body, b"\xef\xbbA#EXTM3U\nseg000.ts\n");
+}

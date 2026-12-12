@@ -7,8 +7,8 @@
 # The app drives itself (see example/src/components/BadValues.ts) and reports
 # every call to the test origin: each argument null, of a wrong type and missing,
 # and each method with no argument. It holds only when every call reported and
-# ended in an error (a call without a promise: returned or threw; `rustSecret`,
-# which takes no argument, may also answer), the core
+# ended in an error (a call without a promise: returned or threw; a method that
+# takes no argument, such as `rustSecret` or `rustIndexDump`, may also answer), the core
 # still served afterwards, the app is alive and there is no new crash. The
 # android run also runs the core's fault tests, which cover the C entry points.
 #
@@ -127,10 +127,26 @@ const methods = {
   rustCancel: ['playlistFile', 'listed'],
   rustSaveTotals: ['cacheFolder', 'totals'],
   rustSecret: [],
+  // the methods of the Rust core as the default engine (REQ-22)
+  rustInit: [],
+  rustEvictionStart: ['timeoutMs'],
+  rustEvictionProtect: ['keys'],
+  rustEvictionStop: [],
+  rustEvictionReply: ['requestId', 'victims'],
+  rustIndexDump: [],
+  rustLogConfigure: ['level', 'ringSize'],
+  rustPrefetchConfigure: ['window', 'concurrency', 'background'],
+  rustPrefetch: ['addresses'],
+  rustPrefetchAppState: ['background'],
+  rustPrefetchStatus: [],
+  rustKeyRules: ['rules'],
+  rustExplainKey: ['address'],
 };
+// methods that return no promise: nothing to reject
+const noPromise = ['rustSaveTotals', 'rustEvictionStop'];
 for (const [method, args] of Object.entries(methods)) {
   // without a promise there is nothing to reject
-  const allowed = method === 'rustSaveTotals' ? ['returned', 'threw'] : ['rejected', 'threw'];
+  const allowed = noPromise.includes(method) ? ['returned', 'threw'] : ['rejected', 'threw'];
   const calls = [
     // a method that takes no argument is answered when called with none
     [`${method}.none`, args.length ? allowed : [...allowed, 'resolved']],

@@ -178,6 +178,134 @@ char *rncv_core_index_status(void);
 /* Writes the index once more and closes it. */
 void rncv_core_index_stop(void);
 
+/*
+ * ---- Eviction by the developer's policy, access batches, log, dump --------
+ *
+ * Return codes added: RNCV_CORE_BAD_CONFIG (-6, an eviction timeout that is not
+ * a whole number of milliseconds from 1 to 60000; the JSON names the field
+ * "evictionTimeoutMs"; also -7 for the log, naming "logLevel" or
+ * "logRingSize"), RNCV_CORE_REPLY_DROPPED (-8) and RNCV_CORE_REPLY_REJECTED (-9).
+ *
+ * The poll answer of rncv_core_poll carries three more members, each only when
+ * it has something to say:
+ *   "evictionRequest": null, or once per request
+ *       {"id":N,"policy":"lfu"|"lfu-size","capacity":N,"entries":N,"bytes":N,
+ *        "candidates":[{"key","size","count","lastAccess"}],"protected":[key]}
+ *       the oldest by use first, at most 100, never the video just read or
+ *       added, one in use or one with a download in progress;
+ *   "accessBatch": [{"key":"<owner>","count":N}], the reads of each video since
+ *       the last poll; reads not polled add up and none is lost; the ones not
+ *       polled when the core stops are kept in the index file;
+ *   "log": {"events":[{"ts","level","event","module",...}],"lost":N} with the
+ *       events of the ring (a signed query string has its values hidden) and
+ *       the total of events pushed out of a full ring.
+ * The reports "policy_fallback" ({"requestId":N,"evicted":[key]}) and
+ * "file_missing" join "evicted" and "notice".
+ */
+#define RNCV_CORE_BAD_CONFIG (-6)
+#define RNCV_CORE_REPLY_DROPPED (-8)
+#define RNCV_CORE_REPLY_REJECTED (-9)
+
+/* What the app passes when it names no eviction timeout. */
+#define RNCV_CORE_DEFAULT_EVICTION_TIMEOUT_MS 2000
+
+/*
+ * Lets the developer's policy pick the victims of the index started last: when
+ * the cache is over its limit a request goes out in the poll, one at a time, and
+ * when no valid answer comes within `timeout_ms` the built-in policy decides
+ * and a "policy_fallback" event names the request. Returns {"code":0} or
+ * {"code":-6,"error":"bad-config","field":"evictionTimeoutMs"} or
+ * {"code":-3,...} without an index. The setting ends with the index.
+ */
+char *rncv_core_eviction_start(double timeout_ms);
+
+/*
+ * Puts the protect list in force: `keys` is a JSON array of video keys (the
+ * file names `rncv_core_index_dump` lists), at most 10000, each a non-empty
+ * string. The list replaces the one before. A protected video is never a
+ * candidate and is never deleted by a reply or by the built-in policy; when
+ * every cached video is protected nothing is evicted and an
+ * "eviction_all_protected" event says so; a key that is not cached is ignored.
+ * Returns {"code":0,"protected":N}, {"code":-7,"error":"bad-config",
+ * "field":"cache.protect"} or {"code":-3,...} without an index.
+ */
+char *rncv_core_eviction_protect(const char *keys);
+
+/* Back to the built-in policy alone; a request waiting is settled by it. */
+void rncv_core_eviction_stop(void);
+
+/*
+ * The developer's answer to request `request_id`: `victims` is a JSON array of
+ * keys, each a candidate of the request, none twice. A video in use is kept. A
+ * reply for a request that ran out of time or never was is dropped (-8); an
+ * invalid one (not a list, an unknown or repeated key) is rejected (-9) and the
+ * request goes on waiting. Returns
+ * {"code":0,"status":"applied","evicted":N,"skipped":N} or the codes above.
+ */
+char *rncv_core_eviction_reply(double request_id, const char *victims);
+
+/*
+ * {"code":0,"entries":[{"key","size","files","count","lastAccess","loose"}]},
+ * the one used longest ago first; {"code":-3,"error":"no-index"} without an
+ * index.
+ */
+char *rncv_core_index_dump(void);
+
+/*
+ * Sets the level of the events the poll carries ("off" until called, "error",
+ * "warn", "info" or "debug") and the size of the ring (a whole number from 1
+ * to 10000). Returns {"code":0} or {"code":-7,"error":"bad-config","field":…}.
+ */
+char *rncv_core_log_configure(const char *level, double ring_size);
+
+/*
+ * Sets the prefetch: the window (a whole number of videos from 0 to 1000), the
+ * videos downloading at once (1 to 16) and whether the downloads go on while the
+ * app is in the background (non-zero). Returns {"code":0},
+ * {"code":-7,"error":"bad-config","field":"prefetchWindow" or
+ * "prefetchConcurrency"} or {"code":-2,"error":"no-server"}.
+ */
+char *rncv_core_prefetch_configure(double window, double concurrency, int background);
+
+/*
+ * Takes the first `window` of `addresses` (a JSON array of strings) as the
+ * videos to download, in order; the core downloads them on its own threads and
+ * keeps going when the app does not poll. A failure is a log event
+ * ("prefetch_failed"). Returns {"code":0,"accepted":N}, {"code":-1,…} for
+ * something that is not an array of strings, {"code":-11,"error":"no-cache"} or
+ * {"code":-2,"error":"no-server"}.
+ */
+char *rncv_core_prefetch(const char *addresses);
+
+/*
+ * Tells the prefetch that the app went to the background (non-zero) or came
+ * back. With background prefetch off the downloads pause at the end of the file
+ * they are on. Returns {"code":0}.
+ */
+char *rncv_core_prefetch_app_state(int background);
+
+/* {"code":0,"queued":N,"active":N,"done":N,"failed":N,"paused":bool}. */
+char *rncv_core_prefetch_status(void);
+
+/*
+ * Puts the key rules in force: a JSON array of {"rule":"dropParams"|"keepParams",
+ * "params":[…]}, {"rule":"dropHost"|"keepHost","hosts":[…]} and
+ * {"rule":"replacePathPart","pattern":"…","with":"…"}, applied in order. "[]"
+ * means no rules, which gives the keys of the previous version. A rule that is
+ * refused gives {"code":-7,"error":"bad-config","field":"keyRules[<n>].<name>",
+ * "rule":"<name>","reason":"…"} and the previous rules stay. Returns
+ * {"code":0,"rules":N} otherwise.
+ */
+char *rncv_core_key_rules(const char *rules);
+
+/*
+ * The cache key of `address` and the rule that shaped it:
+ * {"code":0,"key":"…","rule":"…" or null,"applied":[{"index":N,"rule":"…"}]};
+ * {"code":-10,"error":"no-key"} for an address that has none;
+ * {"code":-2,"error":"no-server"} when no caching server runs.
+ */
+char *rncv_core_explain_key(const char *address);
+
 /* Frees a string returned by the functions above. NULL is allowed. */
 void rncv_core_free(char *text);
 

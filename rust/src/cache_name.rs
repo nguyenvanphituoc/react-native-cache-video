@@ -305,11 +305,29 @@ fn hash(identity: &str) -> String {
 
 /// The name of the file that caches `address`, without folder and prefix, or
 /// `None` when no cache key can be derived from it. Query parameters named in
-/// `denylist`, and `X-Amz-*` ones, are not part of the key.
+/// `denylist`, and `X-Amz-*` ones, are not part of the key, and the key rules in
+/// force (see `keyrules`) are applied.
 pub fn file_name(address: &str, denylist: &[String]) -> Option<String> {
+    let rules = crate::keyrules::current();
+    file_name_with(address, denylist, rules.as_deref()).map(|(name, _)| name)
+}
+
+/// As `file_name`, with the given rules (none: the key of the previous version)
+/// and the positions of the rules that changed the key's parts.
+pub fn file_name_with(
+    address: &str,
+    denylist: &[String],
+    rules: Option<&crate::keyrules::KeyRules>,
+) -> Option<(String, Vec<usize>)> {
     let url = parse(&decode_uri_component(address)?)?;
+    let mut parts = crate::keyrules::Parts {
+        host: url.host.clone(),
+        path: url.path.clone(),
+        pairs: pairs(&url.query),
+    };
+    let applied = rules.map_or_else(Vec::new, |rules| rules.apply(&mut parts));
     let denied: Vec<String> = denylist.iter().map(|name| name.to_lowercase()).collect();
-    let mut kept = pairs(&url.query);
+    let mut kept = parts.pairs;
     kept.retain(|(name, _)| {
         let name = name.to_lowercase();
         !name.starts_with("x-amz-") && !denied.contains(&name)
@@ -324,14 +342,16 @@ pub fn file_name(address: &str, denylist: &[String]) -> Option<String> {
     let separator = if query.is_empty() { "" } else { "?" };
     let hash = hash(&format!(
         "{}{}{separator}{}",
-        url.host,
-        url.path,
+        parts.host,
+        parts.path,
         query.join("&")
     ));
-    Some(match extension(&url.path) {
+    // The extension is the address's own: a rule does not change the file type.
+    let name = match extension(&url.path) {
         "" => hash,
         extension => format!("{hash}.{extension}"),
-    })
+    };
+    Some((name, applied))
 }
 
 /// Where the file called `name` lives in `folder`.
