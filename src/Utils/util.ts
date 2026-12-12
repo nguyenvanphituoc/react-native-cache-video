@@ -170,13 +170,24 @@ export function portGenerate(): number {
 }
 
 // MARK: http proxy server handle url
-export function reverseProxyURL(reqUrl: string, port: number): string {
+// The Rust core's server answers only requests that carry its secret of this
+// start (rust/src/server.rs); the JavaScript proxy has none.
+const QUERY_SECRET = '__rncv_secret';
+
+export function reverseProxyURL(
+  reqUrl: string,
+  port: number,
+  secret?: string
+): string {
   if (!port) {
     return '';
   }
 
   const components = new URLSearchParams();
   components.set(QUERY_ORIGIN_PATH, reqUrl);
+  if (secret) {
+    components.set(QUERY_SECRET, secret);
+  }
 
   const lastPath = new URL(reqUrl).pathname;
   const url = new URL(`${LOCALHOST}:${port}${lastPath}`);
@@ -363,6 +374,19 @@ export function byteRangeStr(byteRange: { offset: number; length: number }) {
   return 'bytes=' + byteRangeStart + '-' + byteRangeEnd;
 }
 
+// One range with both ends, and nothing else: the only kind whose answer is
+// kept, under a name of its own. `bytes=0-`, `bytes=-500`, several ranges and
+// anything unreadable are the origin's to answer.
+export const CLOSED_RANGE = /^\s*bytes=(\d+)-(\d+)\s*$/;
+
+// True when the request names a range that a part file cannot stand for.
+export function hasUnnamedRange(options?: {
+  [key in string]?: string;
+}): boolean {
+  const range = options?.Range || options?.range || options?.RANGE;
+  return !!range && !CLOSED_RANGE.test(range);
+}
+
 //
 export function absoluteFilePath(
   filePath: string,
@@ -372,8 +396,7 @@ export function absoluteFilePath(
 ) {
   const range = options?.Range || options?.range || options?.RANGE;
   if (range) {
-    const rangePattern = new RegExp(/bytes=(\d+)-(\d+)/);
-    const result = rangePattern.exec(range);
+    const result = CLOSED_RANGE.exec(range);
     const offset = result?.[1];
     const length = result?.[2];
 

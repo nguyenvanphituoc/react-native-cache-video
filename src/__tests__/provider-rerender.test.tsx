@@ -72,9 +72,17 @@ const { LFUPolicy } = require('../index') as typeof import('../index');
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+// The core is the provider's default engine (REQ-16.6); these tests are about
+// the JavaScript proxy's server, so they ask for it with `legacyJsProxy`.
+const LEGACY = { legacyJsProxy: true };
+
 const render = (props: Record<string, unknown> = {}) => {
   hooks.index = 0;
-  const element = CacheManagerProvider({ children: null, ...props }) as any;
+  const element = CacheManagerProvider({
+    children: null,
+    config: LEGACY,
+    ...props,
+  }) as any;
   const effects = hooks.pending.splice(0);
   effects.forEach((run) => run());
   return element.props.value.cacheManager;

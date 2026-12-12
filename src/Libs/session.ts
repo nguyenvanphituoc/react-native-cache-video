@@ -11,7 +11,7 @@ import type {
   SessionTaskOptionsType,
 } from '../types/type';
 import { KEY_PREFIX } from '../Utils/constants';
-import { CacheVideoHttpProxy } from './httpProxy';
+import { CacheVideoHttpProxy } from './nativeProxy';
 
 export * from 'react-native-blob-util';
 

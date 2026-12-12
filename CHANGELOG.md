@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.7.0
+
+Minor release. **The Rust core is now the default engine**, so an app that passes `delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` or a custom policy class gets `OPTION_REMOVED` unless it sets `legacyJsProxy: true` (deprecated); see `docs/migration-rust-core.md`. An app that stores a proxy address must also resolve it again (see the upgrade note). The JavaScript proxy has no secret and no authentication; the core has a secret of each start.
+
+<!-- rust-only:start -->
+### The Rust core is the default engine
+
+**The Rust core is the default engine** of `configure` and of `<CacheManagerProvider config={...}>`. The JavaScript proxy stays only behind `legacyJsProxy: true`, which is deprecated.
+
+**Removed options.** These are refused with the error code `OPTION_REMOVED` (the migration guide is `docs/migration-rust-core.md`): `delegate` (use `cache.chooseVictims`, and the `eviction` and `policy_fallback` events of `logging.onLog`), `urlKeyExtractor` (use `keyRules` and `explainKey`), `onAccess` (use `cache.onAccessBatch`) and `onEvict` (use the `eviction` event of `logging.onLog`). The `FreePolicy`, `LFUPolicy` and `LFUSizePolicy` classes become `cache.maxVideos` or `cache.maxBytes`. `legacyJsProxy: true` keeps the old options.
+
+**Protect list.** `cache.protect` is a list of keys, spelled as `dump` lists them (and as `explainKey` answers), that the core never evicts: not offered to `chooseVictims`, not deleted by its reply, not deleted by the built-in policy. A key that is not cached is ignored; when every cached video is protected nothing is evicted and the log says `eviction_all_protected`; at most 10000 keys; a later `configure` replaces the list. A video just read or added, or in use, is still never offered to the policy.
+
+**Provider default.** A provider with no `config` runs the Rust core (since round 2 of this change; before it, a provider with no `config` served with the JavaScript proxy). `rustPlayback` given explicitly keeps its older behaviour and `config: { legacyJsProxy: true }` asks for the JavaScript proxy. `reverseProxyURL` gives a core address to an HLS playlist and, with the core, to an `.mp4` or `.m4v` address (the fragment dropped, the query kept); any other address stays `UNSUPPORTED_URL`. The app's state reaches the core through `CacheManager.reportAppState`, which the provider calls at each change; the provider still stops the server when the app goes to the background, so `prefetch.runInBackground` has no effect there.
+
+**Not measured.** Nothing is measured on a real phone (real phones) or on the oldest supported systems: no virtual device of an older system is installed, so those cells are `not accepted`; the first seek on a large MP4 that is not cached, which waits for the whole download, is not measured; a figure of speed is of a virtual device and is in `docs/baseline/rust-only-perf.md`, where a cell that could not be run is `not accepted` with its reason and where a figure at which the core is slower than the JavaScript proxy is stated as it is. No gain is claimed here.
+<!-- rust-only:end -->
+
+### The cache index of the Rust core
+
+**The cache index covers one of four modes.** With `rustPlayback` on, no `urlKeyExtractor` and one of the built-in policies (`FreePolicy`, `LFUPolicy`, `LFUSizePolicy`) the core keeps the index and evicts. The other three modes keep the JavaScript registry with today's failure modes (it is written only when the server stops, a crash loses it, and eviction waits while JavaScript is busy): the default proxy, a custom `MemoryCachePolicyInterface` or `MemoryCacheDelegate`, and `rustPlayback` on with a `urlKeyExtractor`. The old registry file is left untouched: the core never writes it.
+
+- **One index, written atomically, decides what is cached (index mode).** After a process killed in the middle of a download, the next start removes the part file and the index lists the files that are on disk.
+- **The count limit of `LFUPolicy` and the size limit of `LFUSizePolicy` hold while JavaScript is busy or paused (index mode).** A video being played or downloaded is not evicted.
+- **The first start carries the old registry over once**, byte-range totals included, so no cached video downloads again; a removed video does not come back.
+- **MP4 and prefetch files register with the index** after a verified write and are evicted with it. If the index cannot start, that start uses the JavaScript registry and says so (`RNCV_CACHE_INDEX_NOTICE`, `index-mode`).
+- **Known gaps:** an MP4 played straight from its local path is not counted as an access; `getCachedFile()` returns `undefined` in the index mode (`getCachedFileAsync()` answers from disk); no `HIT` status is emitted today; `removeCachedVideo` and `clearCache` reject with `CACHE_INDEX_UNAVAILABLE` while the index is stopped. Loose files (a lost or damaged index, files the default proxy wrote while the option was off) are never counted or evicted by a count limit, only by a size limit, `removeCachedVideo` or `clearCache`. Index work grows with the square of the file count (about 26 s for 10000 files), so keep a cache to a few thousand files; `clearCache` leaves unlisted files.
+- **Not compared:** REQ-021, REQ-043 and REQ-050 are text outside the repository and were never compared with what was built. The open items of the Rust core release stay open (the revocation-list address on Android, no secret on the JavaScript proxy, the playlist with a byte-order mark, the publish workflow that never ran).
+- **Observed** in Release builds of both example apps on an iOS simulator and an Android emulator; not on the oldest supported systems or on real phones (`docs/baseline/rust-index-matrix.md`).
+
+### Changes
+
+- **Breaking: `HttpProxy` and `CacheVideoHttpProxy` are no longer exported from the package root.** They were the raw native seam. Use `CacheManagerProvider`, `useProxyCacheManager()` and the hooks; `BridgeServer` is still exported. The native module is now reached through one file, `src/Libs/nativeProxy.ts`, and `yarn lint` runs `scripts/lint/native-seam.mjs`, which fails when code outside `src/Libs/` (the example apps included) imports it.
+- **The Rust core ships inside the package.** The built core for Android (four processor types) and iOS (device and simulator) and the classes of its certificate verifier are in the package, so a consumer needs no Rust toolchain and declares no Maven repository. The Expo config plugin no longer edits the root `build.gradle`. With no `config` the provider now runs the core.
+- **A secret of each start (option on, no `urlKeyExtractor`).** The proxy address holds a 128-bit secret and the core answers 403, before any fetch or read, to a request without exactly that secret. An address built by hand from `getServerState().port` is refused; use `cacheManager.reverseProxyURL`, which gained an optional third parameter, the secret. A restart makes a new secret; the cached file keeps its name.
+- **Private origins are refused.** The core answers 403 to an origin that is a private, loopback, link-local or carrier address, `localhost`, a name whose lookup gives one, or a redirect to one.
+- **Limits.** One playlist: 8 MiB. One file: 2 GiB. Connections served at once: 64, the next waits. An origin silent for 30 s: 502. Total cache size is the job of `cachePolicy`, not of the core.
+- **Android Release builds with minification** keep what the core needs (`consumer-rules.pro`).
+
+### Fixes
+
+- **A range with no end is never kept under the whole file's name.** `bytes=0-`, `bytes=-500`, several ranges and unreadable ones answered 206 by the origin are passed to the player and not stored; before, the part could be kept as the file. A range with both ends is still kept as its own part.
+- **A Rust method called from JavaScript with a missing argument no longer ends the iOS app.** The promise is rejected.
+
+### Upgrade note
+
+An app that stored a proxy address resolves it again after each start: with the option on the address holds the secret and port of that start. Rebuild the app: the core and the native modules changed. The publish workflow that builds the binaries from the release tag has never run.
+
 ## 0.5.3
 
 Patch release. No code change is needed in your app, unless it handles every `CacheEntryDiscardReason` value. Rebuild the app: one fix is in native Android code (see the upgrade note).

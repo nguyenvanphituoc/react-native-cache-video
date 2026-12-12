@@ -239,6 +239,36 @@ describe('native-cache-video-http-proxy mock: contract violation recording (TASK
   });
 });
 
+describe('native-cache-video-http-proxy mock: rustStart', () => {
+  beforeEach(() => {
+    resetTestHarness();
+  });
+
+  it('resolves the requested port, and a free one for 0', async () => {
+    await expect(NativeProxyMock.rustStart(50123)).resolves.toBe(50123);
+    await expect(NativeProxyMock.rustStart(0)).resolves.toBeGreaterThan(0);
+  });
+
+  it('rejects RUST_START_FAILED for values that are not a port', async () => {
+    for (const port of [-1, 65536, 1.5, NaN]) {
+      await expect(NativeProxyMock.rustStart(port)).rejects.toMatchObject({
+        code: 'RUST_START_FAILED',
+      });
+    }
+  });
+
+  it('rejects in an app without the core, until reset', async () => {
+    NativeProxyMock.__setRustCoreMissing();
+    await expect(NativeProxyMock.rustStart(50123)).rejects.toMatchObject({
+      code: 'RUST_START_FAILED',
+    });
+
+    resetTestHarness();
+
+    await expect(NativeProxyMock.rustStart(50123)).resolves.toBe(50123);
+  });
+});
+
 describe('native-cache-video-http-proxy mock: __reset clears download state (TASK-004)', () => {
   it('clears scripted behaviour, call history, and pending downloads between tests', async () => {
     NativeProxyMock.__setDownloadError(new Error('boom'));

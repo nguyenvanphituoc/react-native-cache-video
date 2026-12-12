@@ -34,6 +34,7 @@ android {
   defaultConfig {
     minSdkVersion getExtOrIntegerDefault("minSdkVersion")
     targetSdkVersion getExtOrIntegerDefault("targetSdkVersion")
+    consumerProguardFiles "consumer-rules.pro"
   }
 
   buildFeatures {
@@ -81,6 +82,27 @@ dependencies {
 
   testImplementation "junit:junit:4.13.2"
   testImplementation "org.json:json:20231013"
+}
+
+// The Rust core is packaged only when `scripts/rust/build.sh android` has run
+// (the published package holds it). Without it the library still builds and
+// `rustStart` rejects.
+def rustDist = file("../rust/dist/android")
+android.sourceSets.main.jniLibs.srcDir(new File(rustDist, "jniLibs"))
+// Merge the native libraries in full each time. Both host apps share this
+// module's build folder, so one app's incremental history is wrong about what the
+// other left there, and the merge then fails with "Duplicate resources".
+tasks.configureEach { task ->
+  if (task.name ==~ /merge.*JniLibFolders/) {
+    task.outputs.upToDateWhen { false }
+  }
+}
+if (new File(rustDist, "verifier.jar").isFile()) {
+  // The certificate verifier's Kotlin classes, as a jar beside the core: no
+  // Maven repository to declare, in a React Native CLI app or an Expo one.
+  dependencies {
+    implementation files(new File(rustDist, "verifier.jar"))
+  }
 }
 
 react {

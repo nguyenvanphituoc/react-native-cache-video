@@ -2,7 +2,7 @@
 
 Guidance for automated code review (Claude Code Review) on this repository — a React
 Native library (`react-native-cache-video`) shipping TypeScript + iOS (ObjC++) +
-Android (Kotlin) with old-arch and new-arch (TurboModule) support.
+Android (Kotlin), New Architecture (TurboModule) only, with a Rust core as the default engine.
 
 ## Important (report these)
 
@@ -10,8 +10,10 @@ Android (Kotlin) with old-arch and new-arch (TurboModule) support.
   `src/NativeCacheVideoHttpProxy.ts`, event names `RNCV_*` / `HLS_CACHING_RESTART`)
 - iOS/Android behavior divergence (the two native servers must stay contract-identical:
   `spec/contracts` semantics — start result, port binding, repeat-start)
-- Old-arch/new-arch compatibility regressions (codegen spec changes, `__turboModuleProxy`
+- New Architecture compatibility regressions (codegen spec changes, `__turboModuleProxy`
   selection, Expo config plugin)
+- Rust core changes: the C API (`rust/include/rncv_core.h`), the JNI names, and the `rncv_core_*` /
+  `rust*` bridge methods must stay in step on iOS and Android
 - Cache-integrity bugs: anything that could serve an unverified/partial file, register a
   cache entry before verification, or resurrect orphaned `.part` files
 - Server-lifecycle races: readiness state vs actual native server state, event emission

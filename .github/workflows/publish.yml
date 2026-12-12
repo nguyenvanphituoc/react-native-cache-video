@@ -28,10 +28,19 @@ on:
         description: 'Tag or ref to publish (e.g. v0.5.0)'
         required: true
         type: string
+      dry_run:
+        description: 'Build and check everything, publish nothing'
+        default: true
+        type: boolean
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    # macOS: the iOS half of the Rust core needs Xcode, and npm trusts only
+    # this workflow file, so the one job builds both platforms.
+    runs-on: macos-15
+    env:
+      # `yarn install` would otherwise run `pod install` for the example app.
+      POD_INSTALL: '0'
     permissions:
       contents: read
       id-token: write # REQUIRED — OIDC token minting
@@ -52,9 +61,10 @@ jobs:
           npm --version
 
       - name: Verify the tag matches package.json
+        env:
+          REF: ${{ inputs.ref || github.event.release.tag_name }}
         run: |
           PKG=$(node -p "require('./package.json').version")
-          REF="${{ inputs.ref || github.event.release.tag_name }}"
           TAG="${REF#v}"
           echo "package.json=$PKG  tag=$TAG"
           if [ "$PKG" != "$TAG" ]; then
@@ -62,10 +72,38 @@ jobs:
             exit 1
           fi
 
+      - name: Install JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      # The version scripts/rust/env.sh compiles with.
+      - name: Install the Android NDK
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "ndk;27.1.12297006"
+
+      - name: Install the Rust toolchain and targets
+        working-directory: rust
+        run: rustup toolchain install
+
+      - name: Build the Rust core for Android
+        run: bash scripts/rust/build.sh android
+
+      - name: Build the Rust core for iOS
+        run: bash scripts/rust/build.sh ios
+
       - name: Build the publishable artifact
         run: yarn prepare
 
+      - name: Check what the package holds
+        run: bash scripts/release/pack-check.sh contents
+
       - name: Publish to npm
+        # False only for a published release, or a manual run with dry_run off.
+        if: ${{ !inputs.dry_run }}
         # No NODE_AUTH_TOKEN / .npmrc — OIDC provides the credential.
         #
         # --loglevel verbose is deliberate and worth keeping: npm's oidc()
@@ -78,6 +116,7 @@ jobs:
         run: npm publish --access public --loglevel verbose
 
       - name: Verify what the registry now serves
+        if: ${{ !inputs.dry_run }}
         run: |
           sleep 10
           npm view react-native-cache-video version

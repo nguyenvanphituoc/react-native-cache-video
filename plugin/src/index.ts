@@ -18,6 +18,9 @@ import * as path from 'path';
  *   - iOS:     an ATS exception for localhost / 127.0.0.1 (localhost is NOT ATS-exempt here —
  *              proven by the bundled example/ios Info.plist)
  *
+ * Nothing else is needed for the Rust core: the package holds its libraries and the certificate
+ * verifier's classes, which the library's own Gradle build picks up.
+ *
  * The plugin injects exactly that and nothing else. The TurboModule itself autolinks through
  * React Native autolinking (which Expo prebuild respects), so no autolinking glue is added.
  */
@@ -141,8 +144,7 @@ const withIosAtsLoopback: ConfigPlugin = (config) =>
   });
 
 const withRnCacheVideo: ConfigPlugin = (config) => {
-  const withAndroid = withAndroidCleartextLoopback(config);
-  return withIosAtsLoopback(withAndroid);
+  return withIosAtsLoopback(withAndroidCleartextLoopback(config));
 };
 
 export default withRnCacheVideo;

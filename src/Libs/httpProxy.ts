@@ -1,39 +1,12 @@
 import { DeviceEventEmitter } from 'react-native';
 import type { EmitterSubscription } from 'react-native';
-import { NativeModules, Platform } from 'react-native';
 import type {
   BridgeServerInterface,
   RequestInterface,
   ResponseInterface,
 } from '../types/type';
-// Contract source of truth for the native seam (result-bearing start):
-// shapeup/fix-core-caching-bugs/spec/contracts/native-start.contract.md
-import type { Spec as HttpServerSpec } from '../NativeCacheVideoHttpProxy';
+import { CacheVideoHttpProxy } from './nativeProxy';
 import { MAX_PORT, MIN_PORT } from '../Utils/constants';
-
-const LINKING_ERROR =
-  `The package 'react-native-cache-video' doesn't seem to be linked. Make sure: \n\n` +
-  Platform.select({ ios: "- You have run 'pod install'\n", default: '' }) +
-  '- You rebuilt the app after installing the package\n' +
-  '- You are not using Expo Go\n';
-
-// @ts-expect-error
-const isTurboModuleEnabled = global.__turboModuleProxy != null;
-
-const CacheVideoHttpProxyModule = isTurboModuleEnabled
-  ? require('../NativeCacheVideoHttpProxy').default
-  : NativeModules.CacheVideoHttpProxy;
-
-export const CacheVideoHttpProxy: HttpServerSpec = CacheVideoHttpProxyModule
-  ? CacheVideoHttpProxyModule
-  : new Proxy(
-      {},
-      {
-        get() {
-          throw new Error(LINKING_ERROR);
-        },
-      }
-    );
 
 // TASK-004 (UC-SingleProxyListenerLifecycle): the single subscription this
 // module ever holds. Module-level (not per-BridgeServer) because

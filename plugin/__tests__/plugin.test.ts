@@ -156,6 +156,23 @@ describe('withRnCacheVideo — Android network security config', () => {
   });
 });
 
+describe('withRnCacheVideo — certificate verifier', () => {
+  it('leaves the root build.gradle alone: no repository to declare', () => {
+    const config = withRnCacheVideo(baseConfig()) as any;
+    expect(config.mods.android.projectBuildGradle).toBeUndefined();
+  });
+
+  it('is found by the library build as a jar beside the core', async () => {
+    const gradle = await fs.readFile(
+      path.join(__dirname, '..', '..', 'android', 'build.gradle'),
+      'utf8'
+    );
+    expect(gradle).toContain('file("../rust/dist/android")');
+    expect(gradle).toContain('files(new File(rustDist, "verifier.jar"))');
+    expect(gradle).not.toContain('maven {');
+  });
+});
+
 describe('withRnCacheVideo — iOS ATS', () => {
   it('adds insecure-load exceptions for localhost and 127.0.0.1', async () => {
     const applied = withRnCacheVideo(baseConfig());

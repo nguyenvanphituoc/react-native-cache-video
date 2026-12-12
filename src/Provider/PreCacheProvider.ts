@@ -259,6 +259,12 @@ export class PreCacheProvider implements PreCacheInterface {
     // temp-suffix convention (see Libs/fileSystem): marks "unverified",
     // survives process death
     const tempCachePath = tempCachePathFor(finalCachePath);
+    // With the core's index owning the folder, the video is marked in use from
+    // here to the end, so the index does not evict it before it is listed.
+    const holder = this.delegate as
+      | { holdIndexed?: (url: string, inUse: boolean) => void }
+      | undefined;
+    holder?.holdIndexed?.(url, true);
     try {
       // start download — direct-to-disk to the TEMP path, never the final path
       const httpRequest = this.sessionTask.dataTask(originURL.href, {
@@ -315,11 +321,18 @@ export class PreCacheProvider implements PreCacheInterface {
 
       // verified: atomic promote temp → final, then (and only then) register
       await this.storage.moveFile(tempCachePath, finalCachePath);
-      this.delegate?.onCachingPlaylistSource(
-        originURL.href,
-        null,
-        this.cacheFolder
-      );
+      // awaited: the file is listed before the video is released below. The
+      // file is verified and promoted: a listing that fails is not a failed
+      // download.
+      try {
+        await this.delegate?.onCachingPlaylistSource(
+          originURL.href,
+          null,
+          this.cacheFolder
+        );
+      } catch (_listingError) {
+        // as before, when this call was not awaited
+      }
 
       if (this.errorCachingList[originURL.href]) {
         delete this.errorCachingList[originURL.href];
@@ -338,6 +351,7 @@ export class PreCacheProvider implements PreCacheInterface {
       return originURL.href;
     } finally {
       delete this.cachingUrl[originURL.href];
+      holder?.holdIndexed?.(url, false);
     }
   }
 
