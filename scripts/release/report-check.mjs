@@ -274,8 +274,8 @@ function checkSecurity(text) {
 function checkNotes({ pkg, changelog, readme }) {
   const problems = [];
   const version = JSON.parse(pkg).version;
-  if (version !== '0.6.0') {
-    problems.push(`package.json is version ${version}, not 0.6.0`);
+  if (version !== '0.7.0') {
+    problems.push(`package.json is version ${version}, not 0.7.0`);
   }
   const entry = changelog.match(/^#{1,3}\s*\[?v?(\d+\.\d+\.\d+)\]?/m)?.[1];
   if (entry !== version) {
@@ -831,7 +831,7 @@ const GAPS_TEXT =
   'REQ-021, REQ-043 and REQ-050 were never compared. The open items of the Rust release stay open.';
 const indexDocs = ({ readme = SCOPE_TEXT, changelog = SCOPE_TEXT, rust = SCOPE_TEXT, gaps = GAPS_TEXT } = {}) => ({
   readme: `# Library\n\n${readme}\n\n${gaps}\n\n## Rust core\n`,
-  changelog: `# Changelog\n\n## 0.6.0\n\n${changelog}\n\n## 0.5.3\n\nolder\n`,
+  changelog: `# Changelog\n\n## 0.7.0\n\n${changelog}\n\n## 0.5.3\n\nolder\n`,
   rust: `# The Rust core\n\n${rust}\n\n## Read this before turning it on\n\nThe limit holds while JavaScript is busy.\n`,
 });
 
@@ -976,7 +976,7 @@ function selfTest() {
   );
   expect(
     'a claim that the limit holds before the statement of scope',
-    checkIndexDocs({ ...indexDocs(), changelog: `# Changelog\n\n## 0.6.0\n\nThe limit holds while JavaScript is busy.\n\n${SCOPE_TEXT}\n` }),
+    checkIndexDocs({ ...indexDocs(), changelog: `# Changelog\n\n## 0.7.0\n\nThe limit holds while JavaScript is busy.\n\n${SCOPE_TEXT}\n` }),
     false,
     'before the statement of scope'
   );
@@ -1018,9 +1018,9 @@ function selfTest() {
   expect('a document that leaves out the oldest systems', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('The oldest supported systems and real phones', 'Real phones'))), false, 'oldest supported');
   expect('a document that leaves out a removed option', checkOnlyScope('doc', onlyDoc(ONLY_STATEMENT.replace('`onEvict`', '`something`'))), false, 'onEvict');
   expect('a document that puts the removed options first', checkOnlyScope('doc', onlyDoc(`These options are refused with OPTION_REMOVED. ${ONLY_STATEMENT}`)), false, 'before the default engine');
-  expect('notes that match', checkNotes(notesFiles('0.6.0', '0.6.0')), true);
-  expect('a changelog of another version', checkNotes(notesFiles('0.6.0', '0.5.3')), false, 'package.json is');
-  expect('a package of another version', checkNotes(notesFiles('0.5.3', '0.5.3')), false, 'not 0.6.0');
+  expect('notes that match', checkNotes(notesFiles('0.7.0', '0.7.0')), true);
+  expect('a changelog of another version', checkNotes(notesFiles('0.7.0', '0.5.3')), false, 'package.json is');
+  expect('a package of another version', checkNotes(notesFiles('0.5.3', '0.5.3')), false, 'not 0.7.0');
   if (failures.length) {
     for (const failure of failures) {
       console.log(`FAIL self-test: ${failure}`);

@@ -288,8 +288,7 @@ answer). Such an address from an earlier version is answered 403.
 
 ## Security
 
-**With the Rust core (the default) every request needs a secret; with the JavaScript proxy
-(`legacyJsProxy`) there is no authentication.** The library runs a small HTTP server inside your app, so that
+**The JavaScript proxy (`legacyJsProxy`) has no authentication; the Rust core (the default) refuses every request that lacks its secret.** The library runs a small HTTP server inside your app, so that
 the video player can read through the cache, and while it runs another app on the same device that finds its
 port could use it. The core closes that: each start makes a secret and the server refuses a request without it.
 The JavaScript proxy has no secret.
@@ -735,7 +734,7 @@ In the index mode (and only there):
 
 The full history is in [`CHANGELOG.md`](CHANGELOG.md). The entries below are kept here for reference.
 
-### 0.6.0 — the Rust core is the default engine, ships in the package, with a secret, private-origin and size limits
+### 0.7.0 — the Rust core is the default engine, ships in the package, with a secret, private-origin and size limits
 
 - **The Rust core is the default engine** of `configure` and of `<CacheManagerProvider>`. `delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` and custom policy classes are refused with `OPTION_REMOVED` (see [Coming from an earlier version](#coming-from-an-earlier-version)); `legacyJsProxy: true` is the deprecated way back.
 - New: `keyRules`, `explainKey`, `dump`, `status`, `cache.protect`, `cache.chooseVictims` with a timeout and a `policy_fallback` event, `cache.onAccessBatch`, and a log ring.

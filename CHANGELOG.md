@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0
+## 0.7.0
 
 Minor release. **The Rust core is now the default engine**, so an app that passes `delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` or a custom policy class gets `OPTION_REMOVED` unless it sets `legacyJsProxy: true` (deprecated); see `docs/migration-rust-core.md`. An app that stores a proxy address must also resolve it again (see the upgrade note). The JavaScript proxy has no secret and no authentication; the core has a secret of each start.
 
