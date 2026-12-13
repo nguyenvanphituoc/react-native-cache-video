@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Abstract backdrop of glowing gradients and video segment bars">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070b1a"/>
+      <stop offset="0.55" stop-color="#0e1330"/>
+      <stop offset="1" stop-color="#150d33"/>
+    </linearGradient>
+    <radialGradient id="violet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7c5cff" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#7c5cff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pink" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f472b6" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#f472b6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#7c5cff"/>
+    </linearGradient>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+    <mask id="fade">
+      <linearGradient id="fadeGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0.35" stop-color="#fff"/>
+        <stop offset="1" stop-color="#000"/>
+      </linearGradient>
+      <rect width="1600" height="900" fill="url(#fadeGrad)"/>
+    </mask>
+  </defs>
+  <rect width="1600" height="900" fill="url(#bg)"/>
+  <circle cx="260" cy="180" r="520" fill="url(#violet)"/>
+  <circle cx="1340" cy="260" r="480" fill="url(#cyan)"/>
+  <circle cx="900" cy="860" r="560" fill="url(#pink)"/>
+  <rect width="1600" height="900" fill="url(#grid)" mask="url(#fade)"/>
+  <g opacity="0.55" fill="url(#bar)">
+    <rect x="120" y="640" width="180" height="10" rx="5"/>
+    <rect x="318" y="640" width="120" height="10" rx="5" opacity="0.6"/>
+    <rect x="456" y="640" width="210" height="10" rx="5" opacity="0.35"/>
+    <rect x="1010" y="760" width="150" height="10" rx="5"/>
+    <rect x="1178" y="760" width="230" height="10" rx="5" opacity="0.6"/>
+    <rect x="1426" y="760" width="90" height="10" rx="5" opacity="0.35"/>
+    <rect x="1120" y="130" width="110" height="10" rx="5" opacity="0.5"/>
+    <rect x="1248" y="130" width="170" height="10" rx="5" opacity="0.3"/>
+  </g>
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="2" stroke-linejoin="round">
+    <path d="M1180 520l70 40-70 40z"/>
+    <path d="M170 330l46 26-46 26z"/>
+    <circle cx="760" cy="110" r="26"/>
+  </g>
+</svg>

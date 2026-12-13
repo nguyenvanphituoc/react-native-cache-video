@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Illustrated video frame: sunset over layered mountains">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b1b6b"/>
+      <stop offset="0.5" stop-color="#c2417c"/>
+      <stop offset="0.8" stop-color="#ff9a62"/>
+      <stop offset="1" stop-color="#ffd58a"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset="0.6" stop-color="#ffd58a"/>
+      <stop offset="1" stop-color="#ffd58a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="360" height="640" fill="url(#sky)"/>
+  <circle cx="180" cy="360" r="150" fill="url(#sun)"/>
+  <g fill="#fff" opacity="0.7">
+    <circle cx="50" cy="70" r="1.6"/><circle cx="120" cy="40" r="1.2"/><circle cx="300" cy="90" r="1.8"/>
+    <circle cx="250" cy="45" r="1.2"/><circle cx="30" cy="160" r="1.2"/><circle cx="330" cy="190" r="1.4"/>
+  </g>
+  <path d="M0 400l60-70 50 50 70-110 80 120 50-60 50 70v240H0z" fill="#5a2a7a" opacity="0.85"/>
+  <path d="M0 450l80-80 60 70 60-60 70 80 90-70v250H0z" fill="#3a1d63"/>
+  <path d="M0 520l70-50 80 60 70-60 80 50 60-30v150H0z" fill="#22134a"/>
+  <path d="M0 590l90-40 90 36 90-34 90 38v50H0z" fill="#150c33"/>
+</svg>
