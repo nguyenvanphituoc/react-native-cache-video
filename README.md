@@ -64,6 +64,10 @@ A `config` that is refused starts nothing: no server, and **no fallback to the J
 **Not measured:** nothing is measured on real phones or on the oldest supported systems, so those cells are `not accepted`; no gain is claimed. Full guide: [`docs/migration-rust-core.md`](docs/migration-rust-core.md).
 <!-- rust-only:end -->
 
+### Upgrading from 0.7.x
+
+**Breaking:** `react-native-url-polyfill` and `react-native-blob-util` are no longer peer dependencies. The library has its own URL parser and its own file system and download code, on iOS and Android. Remove them from your app if you installed them only for this library (leave them if your app uses them), then run `pod install`. Caches written by earlier versions are still found: the cache folders are the same.
+
 ## Requirements
 
 **Supported architecture:** New Architecture only (React Native >= 0.76, bridgeless). The old bridge architecture is not supported; use v0.3.x on RN < 0.76 (see [`docs/architecture.md`](docs/architecture.md)).
