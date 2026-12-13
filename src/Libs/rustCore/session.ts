@@ -1,0 +1,144 @@
+import { CacheVideoHttpProxy } from '../nativeProxy';
+import {
+  DEFAULT_DENYLIST_PARAMS,
+  getDefaultCacheKeyPolicy,
+} from '../../Utils/cacheKeyPolicy';
+import { coreError, fromNative } from './errors';
+import { nativeAnswer, refusal } from './native';
+import type { ParsedCoreConfig } from './config';
+
+/** The core cannot run a consumer's `urlKeyExtractor`, so JavaScript serves
+ * an app that has one. */
+export function rustCoreCanServe(): boolean {
+  return !getDefaultCacheKeyPolicy()?.urlKeyExtractor;
+}
+
+// 128 bits as hex, what the core makes.
+const isSecret = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+
+/** Resolves with the bound port and the secret every request to it must
+ * carry; rejects when the core cannot start or gives no secret. */
+export async function startRustCore(
+  port: number,
+  cacheFolder: string
+): Promise<{ port: number; secret: string }> {
+  const denylist =
+    getDefaultCacheKeyPolicy()?.denylistParams ?? DEFAULT_DENYLIST_PARAMS;
+  // inside an async function: a binary without the method rejects too
+  const bound = await CacheVideoHttpProxy.rustServe(
+    port,
+    cacheFolder,
+    denylist.map((name) => `${name}\n`).join('')
+  );
+  const secret: unknown = await CacheVideoHttpProxy.rustSecret();
+  if (!isSecret(secret)) {
+    // the value is not quoted: it must not reach a log
+    throw new Error('the Rust core gave no secret');
+  }
+  return { port: bound, secret };
+}
+
+export function stopRustCore(): void {
+  CacheVideoHttpProxy.rustStop();
+}
+
+/** Loads the core. Rejects CORE_MISSING (not in the build, or no method for
+ * it) or CORE_INIT_FAILED (there, and its start-up failed); never starts it
+ * silently as anything else. */
+export async function probeRustCore(): Promise<void> {
+  try {
+    const ready: unknown = await CacheVideoHttpProxy.rustInit();
+    if (ready !== true) {
+      throw coreError('CORE_INIT_FAILED', 'the Rust core did not start');
+    }
+  } catch (error) {
+    const failure = fromNative(error);
+    if (
+      failure.code === 'CORE_INIT_FAILED' ||
+      failure.code === 'CORE_MISSING'
+    ) {
+      throw failure;
+    }
+    throw coreError(
+      'CORE_MISSING',
+      `the Rust core is not available: ${failure.message}`
+    );
+  }
+}
+
+/**
+ * Sends what the core takes from the configuration. `serving`: a caching
+ * server runs (prefetch lives in it); `indexing`: the index runs (the eviction
+ * request lives in it). The core's refusal of a value the guards allowed is
+ * thrown with its field.
+ */
+export async function sendCoreConfig(
+  config: ParsedCoreConfig,
+  scope: { serving: boolean; indexing: boolean }
+): Promise<void> {
+  const { level, ringSize, evictionTimeoutMs } = config.logging;
+  const logged = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustLogConfigure(level, ringSize)
+  );
+  if (logged.code !== 0) {
+    throw refusal(logged);
+  }
+  const ruled = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustKeyRules(JSON.stringify(config.keyRules))
+  );
+  if (ruled.code !== 0) {
+    throw refusal(ruled);
+  }
+  if (scope.serving) {
+    const { window, concurrency, runInBackground } = config.prefetch;
+    const fetched = await nativeAnswer(() =>
+      CacheVideoHttpProxy.rustPrefetchConfigure(
+        window,
+        concurrency,
+        runInBackground
+      )
+    );
+    if (fetched.code !== 0) {
+      throw refusal(fetched);
+    }
+  }
+  if (scope.indexing) {
+    // the list lives with the index and replaces the one before
+    const protectedKeys = await nativeAnswer(() =>
+      CacheVideoHttpProxy.rustEvictionProtect(
+        JSON.stringify(config.cache.protect ?? [])
+      )
+    );
+    if (protectedKeys.code !== 0) {
+      throw refusal(protectedKeys);
+    }
+    if (config.cache.chooseVictims) {
+      const started = await nativeAnswer(() =>
+        CacheVideoHttpProxy.rustEvictionStart(evictionTimeoutMs)
+      );
+      if (started.code !== 0) {
+        throw refusal(started);
+      }
+    } else {
+      try {
+        CacheVideoHttpProxy.rustEvictionStop();
+      } catch (error) {
+        // an old binary has no developer policy to stop
+      }
+    }
+  }
+}
+
+/** Tells the core whether the app is in the background: with
+ * `prefetch.runInBackground` off, downloads pause at the end of the file they
+ * are on, and go on when the app is back. The option has no effect while the
+ * provider stops the server in the background. */
+export async function sendAppStateToCore(background: boolean): Promise<void> {
+  const answer = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustPrefetchAppState(background)
+  );
+  if (answer.code !== 0) {
+    throw refusal(answer);
+  }
+}

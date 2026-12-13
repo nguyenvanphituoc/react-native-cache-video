@@ -38,192 +38,38 @@
 
 import { DeviceEventEmitter } from 'react-native';
 
-import type { SessionTaskInterface, CacheEntry } from '../types/type';
+import type { SessionTaskInterface } from '../types/type';
 import type { PrefetchAwareSessionTask } from '../Libs/session';
-import {
-  FileBucket,
-  FileSystemManager,
-  tempCachePathFor,
-} from '../Libs/fileSystem';
-import {
-  CacheFileRepository,
-  isSuccessStatus,
-  OriginStatusRejectedError,
-} from '../Libs/verifiedWrite';
-import { getGeneration, setDownloading } from '../Libs/pinGenerationGuard';
+import { FileSystemManager } from '../Libs/fileSystem';
+import { CacheFileRepository } from '../Libs/verifiedWrite';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
-import { KEY_PREFIX } from '../Utils/constants';
-import { absoluteURL, isHLSUrl } from '../Utils/util';
+import { isHLSUrl } from '../Utils/util';
+import type { Segment } from './prefetch/playlistParsing';
+import * as Ingest from './prefetch/ingest';
+import {
+  PREFETCH_WINDOW_CHANGED_EVENT,
+  type HlsRegistryAwareDelegate,
+  type PrefetchHlsAssetOutput,
+  type PrefetchItem,
+  type PrefetchWindowChangedPayload,
+  type SetActiveWindowOpts,
+  type VerifiedWriteRepo,
+} from './prefetch/types';
 
-// Narrow, structural view of CacheFileRepository (TASK-006) — declared
-// locally (rather than importing the concrete class type everywhere it's
-// consumed) so a test double can satisfy it with a plain object; TS classes
-// with private members can only be satisfied structurally by another
-// instance of that exact class, which would otherwise force every test to
-// go through the real FileSystemManager/session plumbing just to type-check.
-export interface VerifiedWriteRepo {
-  writeTemp(
-    url: string,
-    key: string,
-    opts?: { headers?: Record<string, string> }
-  ): Promise<{
-    tempPath: string;
-    contentLength: number | null;
-    status?: number;
-    contentRange?: string;
-  }>;
-  verifyAndPromote(
-    tempPath: string,
-    contentLength: number | null,
-    key: string,
-    generation: number,
-    originStatus?: number
-  ): Promise<{ promoted: boolean; finalPath: string | null }>;
-}
-
-// BUG-3 fix (r2-a1): structural, feature-detected superset of
-// `PreCacheDelegate` (src/types/type.d.ts, outside this scope's substrate —
-// only IMPORTED for its `CacheEntry` type below, never edited). The CONCRETE
-// delegate `CacheManager` assigns to `PreCacheProvider.delegate`
-// (ProxyCacheManager.ts:207-208) already exposes a public `memoryCache`
-// getter (ProxyCacheManager.ts:215-216) beyond what `PreCacheDelegate`'s own
-// narrower type declares — this module reaches it the same way
-// `sessionTask.isBusy()`/`markPrefetch()` are feature-detected below, so
-// nothing outside this scope's substrate is ever imported or edited. Every
-// member is optional: a delegate satisfying only the narrower
-// `PreCacheDelegate` contract (e.g. a test double) degrades gracefully —
-// `registerPrefetchedPlaylist` stops at whichever members are present.
-export interface HlsRegistryAwareDelegate {
-  onCachingPlaylistSource?: (forKey: string, data: any, folder: string) => void;
-  // Only while the core's index owns the folder (there is no `memoryCache`
-  // then): list a verified file under the video of the url, and mark that
-  // video in use (or end one mark) while it is downloaded.
-  registerIndexedFile?: (
-    ownerUrl: string,
-    path: string,
-    bytes?: number
-  ) => Promise<void>;
-  holdIndexed?: (ownerUrl: string, inUse: boolean) => void;
-  memoryCache?: {
-    get(key: string): CacheEntry | undefined;
-    put(key: string, value: CacheEntry): void;
-  };
-}
-
-// RNCV_* DeviceEventEmitter convention (matches CACHE_ENTRY_DISCARDED_EVENT /
-// CACHE_STATUS_EVENT / REGISTRY_UPGRADED_EVENT elsewhere in this codebase).
-// [[domain-model#Domain-Events]] PrefetchWindowChanged.
-export const PREFETCH_WINDOW_CHANGED_EVENT = 'RNCV_PREFETCH_WINDOW_CHANGED';
-
-export type PrefetchItemStatus =
-  | 'queued'
-  | 'downloading'
-  | 'settled'
-  | 'cancelled';
-
-export interface PrefetchItem {
-  url: string;
-  distance: number;
-  status: PrefetchItemStatus;
-}
-
-// BUG-12 (UC-SlidingWindowSegmentDelivery). A master playlist is identified by
-// EXT-X-STREAM-INF, the tag that introduces a variant stream (RFC 8216 §4.3.4.2).
-// EXT-X-MEDIA alone does NOT make a master — it can appear alongside variants but
-// carries no media-segment URIs of its own, so keying on it would misclassify.
-export function isMasterPlaylist(text: string): boolean {
-  return /^#EXT-X-STREAM-INF:/m.test(text);
-}
-
-// Pick the variant to warm from a master playlist: the LOWEST advertised
-// BANDWIDTH. Rationale — a prefetch is a bet placed before the player has
-// chosen a rendition, so the cheapest ladder rung wastes the least data when
-// the bet is wrong, and it is where HLS players conventionally start before
-// adapting upward. Returns null when no variant URI can be resolved, which
-// leaves the caller on its pre-fix path rather than inventing a URL.
-export function selectVariant(text: string, baseUrl: string): string | null {
-  const lines = text.split('\n').map((l) => l.trim());
-  let best: { bandwidth: number; uri: string } | null = null;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line || !line.startsWith('#EXT-X-STREAM-INF:')) {
-      continue;
-    }
-    // The variant URI is the next non-blank, non-tag line after the tag.
-    let uri: string | undefined;
-    for (let j = i + 1; j < lines.length; j++) {
-      const candidate = lines[j];
-      if (candidate && !candidate.startsWith('#')) {
-        uri = candidate;
-        break;
-      }
-    }
-    if (!uri) {
-      continue;
-    }
-    const match = /BANDWIDTH=(\d+)/.exec(line);
-    // A variant with no BANDWIDTH attribute is malformed per the RFC; rank it
-    // last rather than dropping it, so a ladder of such entries still warms.
-    const bandwidth = match?.[1] ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
-    if (!best || bandwidth < best.bandwidth) {
-      best = { bandwidth, uri };
-    }
-  }
-
-  return best ? absoluteURL(best.uri, baseUrl) : null;
-}
-
-/** One media segment line, and the `EXT-X-MAP` file that applies to it. */
-interface Segment {
-  url: string;
-  initUrl?: string;
-}
-
-// The file an `EXT-X-MAP` line names, or undefined for a line without a quoted
-// `URI` or with one that is not a web address. `[^"]` keeps a following
-// `BYTERANGE` attribute out of the address.
-function mapUrlOf(line: string, baseUrl: string): string | undefined {
-  const uri = /[:,]URI="([^"]+)"/.exec(line)?.[1];
-  if (!uri || /^(?!https?:)[a-z][a-z\d+.-]*:/i.test(uri)) {
-    return undefined;
-  }
-  return absoluteURL(uri, baseUrl);
-}
-
-function segmentsOf(text: string, baseUrl: string): Segment[] {
-  const segments: Segment[] = [];
-  let initUrl: string | undefined;
-  for (const line of text.split('\n').map((l) => l.trim())) {
-    if (line.startsWith('#EXT-X-MAP:')) {
-      initUrl = mapUrlOf(line, baseUrl);
-    } else if (line && !line.startsWith('#')) {
-      segments.push({ url: absoluteURL(line, baseUrl), initUrl });
-    }
-  }
-  return segments;
-}
-
-export interface SetActiveWindowOpts {
-  ahead?: number;
-  behind?: number;
-  /** Optional per-call override of the HLS "first N segments" count —
-   *  threaded through from [[usecases/UC-UsePrefetchHook]]'s own opts shape
-   *  (TASK-013, cross-scope); falls back to this instance's configured
-   *  default when omitted. */
-  segmentCount?: number;
-}
-
-export interface PrefetchWindowChangedPayload {
-  enqueued: string[];
-  cancelled: string[];
-}
-
-export interface PrefetchHlsAssetOutput {
-  url: string;
-  status: 'settled' | 'cancelled';
-  segmentsIngested: number;
-}
+// The module's public surface: every name below was exported from this file
+// before the playlist parsing, the types and the ingest were moved to
+// src/Provider/prefetch/.
+export {
+  PREFETCH_WINDOW_CHANGED_EVENT,
+  type HlsRegistryAwareDelegate,
+  type PrefetchHlsAssetOutput,
+  type PrefetchItem,
+  type PrefetchItemStatus,
+  type PrefetchWindowChangedPayload,
+  type SetActiveWindowOpts,
+  type VerifiedWriteRepo,
+} from './prefetch/types';
+export { isMasterPlaylist, selectVariant } from './prefetch/playlistParsing';
 
 const DEFAULT_AHEAD = 2;
 const DEFAULT_BEHIND = 1;
@@ -312,11 +158,6 @@ export class PrefetchWindow {
   private isBusy(): boolean {
     const ext = this.sessionTask as Partial<PrefetchAwareSessionTask>;
     return typeof ext.isBusy === 'function' ? ext.isBusy() : false;
-  }
-
-  private markPrefetch(url: string, active: boolean): void {
-    const ext = this.sessionTask as Partial<PrefetchAwareSessionTask>;
-    ext.markPrefetch?.(url, active);
   }
 
   // - MARK: UC-GracefulTestTeardown (TASK-007, BUG-14 fix)
@@ -553,7 +394,11 @@ export class PrefetchWindow {
     // failure). Registered regardless of `isCancelled()` immediately after:
     // the playlist body was already fully fetched, so caching it is valid
     // even if the item leaves the window before any segment starts.
-    await this.registerPrefetchedPlaylist(url, playlistText);
+    await Ingest.registerPrefetchedPlaylist(
+      this.ingestContext(),
+      url,
+      playlistText
+    );
 
     // TASK-006 (BUG-10 fix): the owner key segments register under —
     // identical to the key `registerPrefetchedPlaylist` just upserted the
@@ -617,275 +462,39 @@ export class PrefetchWindow {
     return !this.isBusy();
   }
 
-  // Fetch the playlist body (tagged as a prefetch fetch — never counted by
-  // isBusy()) and resolve its segment and map URIs to absolute URLs via the
-  // SAME `absoluteURL` helper `processPlaylistLine` uses for the proxy's own
-  // playlist rewrite (Utils/util.ts) — lines starting with '#' are tags,
-  // everything else is a segment URI (relative or absolute). Also returns
-  // the decoded raw text (BUG-3 fix, r2-a1) so `registerPrefetchedPlaylist`
-  // can persist it without re-fetching.
-  private async fetchPlaylist(
+  // The ingest of a playlist and of its files lives in ./prefetch/ingest; the
+  // window hands it the collaborators it holds, read at each call.
+  private ingestContext(): Ingest.IngestContext {
+    return {
+      sessionTask: this.sessionTask,
+      storage: this.storage,
+      cacheFileRepo: this.cacheFileRepo,
+      getDelegate: this.getDelegate,
+    };
+  }
+
+  private fetchPlaylist(
     playlistUrl: string,
-    // BUG-12 fix: guards the ONE level of descent below. A master playlist
-    // may only point at media playlists (RFC 8216 §4.3.4.2 — variants are
-    // never themselves masters), so one level is the complete case; the flag
-    // makes a malformed/self-referential ladder terminate instead of looping.
     allowVariantDescent: boolean = true
   ): Promise<{ text: string; segments: Segment[] }> {
-    this.markPrefetch(playlistUrl, true);
-    let response;
-    try {
-      response = await this.sessionTask.dataTask(playlistUrl, {});
-    } finally {
-      this.markPrefetch(playlistUrl, false);
-    }
-
-    // An error page must be neither cached nor read as a list of segments.
-    const status = response?.respInfo?.status ?? 200;
-    if (!isSuccessStatus(status)) {
-      throw new OriginStatusRejectedError(status);
-    }
-
-    const Buffer = require('buffer').Buffer;
-    const text = Buffer.from(response?.data ?? '', 'base64').toString('utf8');
-
-    // BUG-12 (UC-SlidingWindowSegmentDelivery, hypothesis (a) — CONFIRMED
-    // against https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8): a MASTER
-    // playlist's non-tag lines are variant playlist URIs, not media segments.
-    // Treating them as segments (the pre-fix behavior) "warms" five tiny
-    // .m3u8 files and lands no media at all — exactly the 2026-07-26 smoke
-    // symptom. Descend one level into the variant and take ITS segments.
-    if (allowVariantDescent && isMasterPlaylist(text)) {
-      const variantUrl = selectVariant(text, playlistUrl);
-      if (variantUrl) {
-        const variant = await this.fetchPlaylist(variantUrl, false);
-        // Return the MASTER's text (it is what this url caches/serves as the
-        // playlist body) with the VARIANT's real media segments.
-        return { text, segments: variant.segments };
-      }
-    }
-
-    return { text, segments: segmentsOf(text, playlistUrl) };
+    return Ingest.fetchPlaylist(
+      this.ingestContext(),
+      playlistUrl,
+      allowVariantDescent
+    );
   }
 
-  // BUG-3 fix (r2-a1, round-ledger D6): the prescribed fix route — invoke
-  // the EXISTING `PreCacheDelegate` seam (`onCachingPlaylistSource`, already
-  // wired to `PreCacheProvider.delegate`) so a prefetched playlist is
-  // "registered the same way a played one is" (fix_hint, EVAL BUG-3), no
-  // substrate widening (ProxyCacheManager.ts is neither imported nor
-  // edited). Writes the playlist body through the SAME verified-write
-  // primitive (temp write -> verifyAndPromote, TASK-006) as
-  // `ProxyCacheManager.addPlaylistHandler`, at the IDENTICAL final path
-  // `CacheKeyPolicy.filePathFor` derives — the exact disk path the offline
-  // fallback (`respondWithCachedPlaylistOrError`) reads from.
-  //
-  // `onCachingPlaylistSource` alone only ever produces a `kind: 'media'`
-  // `CacheEntry` (`PreCacheDelegate`'s own generic-media contract) — the
-  // offline-fallback branch specifically requires `kind: 'hls'` +
-  // `playlistPath` (the shape `CacheManager`'s own private `registerHlsOwner`
-  // produces for a real ingest). Closing that gap without touching
-  // `ProxyCacheManager.ts` means reaching the SAME public `memoryCache`
-  // getter `registerHlsOwner` itself writes through (already used directly
-  // by this repo's own integration tests) and replicating its exact
-  // upsert shape — feature-detected via `HlsRegistryAwareDelegate`, so a
-  // delegate exposing only the narrower `PreCacheDelegate` contract still
-  // gets the generic (media-kind) registration and simply skips the rest.
-  private async registerPrefetchedPlaylist(
-    url: string,
-    rawText: string
-  ): Promise<void> {
-    const delegate = this.getDelegate?.();
-    if (!delegate) {
-      return;
-    }
-
-    try {
-      const folder = this.storage.getBucketFolder(FileBucket.cache);
-      const key = CacheKeyPolicy.keyFor(url);
-      const finalPath = CacheKeyPolicy.filePathFor(url, folder, KEY_PREFIX);
-      const tempPath = tempCachePathFor(finalPath);
-      // TASK-005: generation captured BEFORE the write starts — a concurrent
-      // remove/evict of this same owner key bumps it, so a promote that
-      // lands after is correctly discarded (R4, no-resurrection guard),
-      // exactly like `addPlaylistHandler`'s own generation capture.
-      const generation = getGeneration(key);
-      const Buffer = require('buffer').Buffer;
-      const contentLength = Buffer.byteLength(rawText, 'utf8');
-
-      await this.storage.write(tempPath, rawText, 'utf8');
-      // verifyAndPromote returns {promoted, finalPath} since TASK-002 widened
-      // it for the origin-status gate (BUG-11); collapse it back to the
-      // path-or-null this call site has always branched on.
-      const promoteResult = await this.cacheFileRepo.verifyAndPromote(
-        tempPath,
-        contentLength,
-        key,
-        generation
-      );
-      const promoted = promoteResult.promoted ? promoteResult.finalPath : null;
-      if (promoted === null) {
-        // AssetDiscarded (size mismatch / stale generation) — never
-        // register a write that didn't verify/promote.
-        return;
-      }
-
-      // Generic registration (PreCacheDelegate's documented contract) —
-      // `data: null` mirrors `prepareSourceMedia`'s own "already written to
-      // disk, just register" call (PreCacheProvider.ts) since the body was
-      // just promoted above, not passed through here.
-      delegate.onCachingPlaylistSource?.(url, null, folder);
-
-      // HLS-shaped registration ("the same way a played one is") —
-      // replicates `registerHlsOwner`'s exact upsert: refresh `playlistPath`
-      // on an existing `hls` entry (never touching its accumulated
-      // `segmentPaths`/`bytes`/`generation`/`pinCount`), else create a fresh
-      // one.
-      const registry = delegate.memoryCache;
-      if (registry?.get && registry?.put) {
-        const existing = registry.get(key);
-        if (existing && existing.kind === 'hls') {
-          registry.put(key, { ...existing, playlistPath: promoted });
-        } else {
-          registry.put(key, {
-            kind: 'hls',
-            playlistPath: promoted,
-            segmentPaths: [],
-            bytes: contentLength,
-            generation: 0,
-            pinCount: 0,
-          });
-        }
-      }
-    } catch (error) {
-      // Best-effort: a registration failure never blocks this caller's
-      // segment ingestion (matches ingestSegment's own swallow-and-continue
-      // style below).
-    }
-  }
-
-  // Verified-write a single segment (TASK-006 writeTemp/verifyAndPromote —
-  // the SAME primitive TASK-007/008's handlers use) to the IDENTICAL final
-  // path `CacheKeyPolicy.filePathFor` derives for it, so a later real
-  // segment request through `addSegmentHandler`'s disk-first branch is
-  // served as a cache hit with no re-download.
-  private async ingestSegment(
+  private ingestSegment(
     url: string,
     ownerKey: string,
     // the playlist url of the video: the owner of the file in the core's index
     ownerUrl?: string
   ): Promise<boolean> {
-    const key = CacheKeyPolicy.keyFor(url);
-    const generation = getGeneration(key);
-    const delegate = this.getDelegate?.();
-    this.markPrefetch(url, true);
-    // the owner is marked too, so it is not evicted before it lists the segment
-    setDownloading(ownerKey, true);
-    // and with the core's index owning the folder, the index is told so
-    if (ownerUrl !== undefined) {
-      delegate?.holdIndexed?.(ownerUrl, true);
-    }
-    try {
-      const { tempPath, contentLength, status } =
-        await this.cacheFileRepo.writeTemp(url, key);
-      const promoteResult = await this.cacheFileRepo.verifyAndPromote(
-        tempPath,
-        contentLength,
-        key,
-        generation,
-        status
-      );
-      const promoted = promoteResult.promoted ? promoteResult.finalPath : null;
-      // TASK-006 (BUG-10 fix): register under the owner ONLY after a
-      // successful disk write (`promoted !== null` — verifyAndPromote
-      // already returned null for a discard: no Content-Length / size
-      // mismatch / stale generation, same gate `registerPrefetchedPlaylist`
-      // uses above). `contentLength` is guaranteed non-null here (that's one
-      // of the discard conditions), so it's a safe boundary value (0, 1, or
-      // arbitrarily large — plain number addition, no bitwise/Int32 path).
-      if (promoted !== null) {
-        this.registerSegmentUnderOwner(ownerKey, promoted, contentLength ?? 0);
-        if (ownerUrl !== undefined) {
-          // called before the release below, which the core takes in order
-          delegate?.registerIndexedFile?.(
-            ownerUrl,
-            promoted,
-            contentLength ?? undefined
-          );
-        }
-      }
-      return true;
-    } catch (error) {
-      // network error/cancellation (e.g. session.cancelTask fired while this
-      // segment was in flight) — stop cleanly, never throw past this point.
-      return false;
-    } finally {
-      if (ownerUrl !== undefined) {
-        delegate?.holdIndexed?.(ownerUrl, false);
-      }
-      setDownloading(ownerKey, false);
-      this.markPrefetch(url, false);
-    }
-  }
-
-  // TASK-006 (BUG-10 fix, UC-PrefetchSegmentRegistration): appends
-  // `segmentPath` to the owner's `segmentPaths`/`bytes` via the SAME
-  // `HlsRegistryAwareDelegate.memoryCache` seam `registerPrefetchedPlaylist`
-  // above already uses — no new seam, no substrate widening (mirrors
-  // `ProxyCacheManager.registerSegmentUnderOwner`'s shape, but reached only
-  // through the delegate reference this class already holds). Deterministic
-  // no-op (never throws) when the owner isn't registered yet (no delegate,
-  // no memoryCache, or no prior `hls` entry under `ownerKey` — e.g. the
-  // playlist's own registration above was itself discarded) — a segment is
-  // never dropped SILENTLY in the sense of crashing or corrupting state; it
-  // simply isn't registered until an owner exists, exactly like
-  // `registerPrefetchedPlaylist`'s own missing-delegate branch.
-  private registerSegmentUnderOwner(
-    ownerKey: string,
-    segmentPath: string,
-    bytes: number
-  ): void {
-    const registry = this.getDelegate?.()?.memoryCache;
-    if (!registry?.get || !registry?.put) {
-      return;
-    }
-
-    const owner = registry.get(ownerKey);
-    if (!owner || owner.kind !== 'hls') {
-      return;
-    }
-    if (owner.segmentPaths.includes(segmentPath)) {
-      // idempotent — a repeat registration of the same path never
-      // double-counts bytes.
-      return;
-    }
-
-    registry.put(ownerKey, {
-      ...owner,
-      segmentPaths: [...owner.segmentPaths, segmentPath],
-      bytes: owner.bytes + bytes,
-    });
+    return Ingest.ingestSegment(this.ingestContext(), url, ownerKey, ownerUrl);
   }
 
   // Fallback media ingestor (UC-PrefetchHlsAsset step 4) for callers that
-  // construct PrefetchWindow standalone (no PreCacheProvider wiring its own
-  // `prepareSourceMedia`) — same verified-write primitive as ingestSegment.
-  private defaultIngestMedia = async (url: string): Promise<string> => {
-    const key = CacheKeyPolicy.keyFor(url);
-    const generation = getGeneration(key);
-    this.markPrefetch(url, true);
-    try {
-      const { tempPath, contentLength, status } =
-        await this.cacheFileRepo.writeTemp(url, key);
-      await this.cacheFileRepo.verifyAndPromote(
-        tempPath,
-        contentLength,
-        key,
-        generation,
-        status
-      );
-      return url;
-    } finally {
-      this.markPrefetch(url, false);
-    }
-  };
+  // construct PrefetchWindow standalone.
+  private defaultIngestMedia = (url: string): Promise<string> =>
+    Ingest.ingestMediaDefault(this.ingestContext(), url);
 }
