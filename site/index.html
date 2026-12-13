@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>react-native-cache-video — cache HLS and MP4 in React Native</title>
+    <meta
+      name="description"
+      content="Cache video for React Native. A Rust core serves HLS and MP4 from a loopback server inside your app, while you keep the policy: eviction, cache keys and logs."
+    />
+    <meta name="theme-color" content="#070b1a" />
+    <link rel="canonical" href="https://nguyenvanphituoc.github.io/react-native-cache-video/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="react-native-cache-video" />
+    <meta
+      property="og:description"
+      content="Cache HLS and MP4 in React Native with a Rust core. You keep the policy."
+    />
+    <meta property="og:url" content="https://nguyenvanphituoc.github.io/react-native-cache-video/" />
+    <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+      crossorigin="anonymous"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+      integrity="sha384-XGjxtQfXaH2tnPFa9x+ruJTuLE3Aa6LhHSWRr1XeTyhezb4abCG4ccI5AkVDxqC+"
+      crossorigin="anonymous"
+    />
+    <link rel="stylesheet" href="assets/css/style.css" />
+    <script>
+      try {
+        var t = localStorage.getItem('rncv-theme');
+        if (t) document.documentElement.setAttribute('data-bs-theme', t);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <nav class="navbar navbar-expand-lg fixed-top rncv-nav" data-bs-theme="dark">
+      <div class="container">
+        <a class="navbar-brand d-flex align-items-center gap-2 fw-bold" href="#top">
+          <img src="assets/img/favicon.svg" alt="" />
+          <span>cache-video</span>
+        </a>
+        <button
+          class="navbar-toggler border-0"
+          type="button"
+          data-bs-toggle="collapse"
+          data-bs-target="#nav"
+          aria-controls="nav"
+          aria-expanded="false"
+          aria-label="Toggle navigation"
+        >
+          <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="nav">
+          <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-1">
+            <li class="nav-item"><a class="nav-link" href="#features">Features</a></li>
+            <li class="nav-item"><a class="nav-link" href="#how">How it works</a></li>
+            <li class="nav-item"><a class="nav-link" href="#code">Code</a></li>
+            <li class="nav-item"><a class="nav-link" href="#install">Install</a></li>
+            <li class="nav-item"><a class="nav-link" href="#faq">FAQ</a></li>
+            <li class="nav-item ms-lg-2">
+              <button id="themeToggle" class="btn btn-sm btn-outline-light" type="button" aria-label="Toggle light and dark theme">
+                <i class="bi bi-moon-stars"></i>
+              </button>
+            </li>
+            <li class="nav-item ms-lg-1 mt-2 mt-lg-0">
+              <a class="btn btn-sm btn-grad" href="https://github.com/nguyenvanphituoc/react-native-cache-video">
+                <i class="bi bi-github me-1"></i>GitHub
+              </a>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </nav>
+
+    <header id="top" class="hero">
+      <div class="container">
+        <div class="row align-items-center gy-5">
+          <div class="col-lg-7">
+            <span class="badge-pill mb-3 reveal">
+              <span class="dot"></span> v0.7 · Rust core by default · New Architecture
+            </span>
+            <h1 class="hero-title mb-3 reveal" style="--d: 0.08s">
+              Play it once.<br /><span class="text-gradient">Cache it for good.</span>
+            </h1>
+            <p class="hero-lead mb-4 reveal" style="--d: 0.16s">
+              HLS and MP4 caching for React Native. A small Rust server on <code>127.0.0.1</code> downloads, verifies,
+              saves and serves your video — and <strong>you keep the policy</strong>.
+            </p>
+            <div class="d-flex flex-wrap gap-2 justify-content-center justify-content-lg-start mb-4 reveal" style="--d: 0.24s">
+              <a href="#install" class="btn btn-grad btn-lg px-4">Get started</a>
+              <a href="#code" class="btn btn-ghost btn-lg px-4"><i class="bi bi-code-slash me-2"></i>See the code</a>
+            </div>
+            <div class="install-chip reveal mx-auto mx-lg-0" style="--d: 0.32s; width: fit-content">
+              <i class="bi bi-terminal"></i>
+              <code>npm install react-native-cache-video</code>
+              <button class="btn btn-sm copy-btn" type="button" data-copy="npm install react-native-cache-video" aria-label="Copy install command">
+                <i class="bi bi-clipboard"></i>
+              </button>
+            </div>
+          </div>
+          <div class="col-lg-5">
+            <div class="phone-wrap reveal" style="--d: 0.2s">
+              <div class="phone" aria-label="Phone playing an illustrated video while segments are cached">
+                <div class="phone-notch"></div>
+                <div class="phone-screen">
+                  <img src="assets/img/scene.svg" alt="Illustrated sunset used as a stand-in video frame" />
+                  <div class="phone-hud">
+                    <div class="d-flex justify-content-between">
+                      <span id="heroLabel">Launch 1 · from origin</span>
+                      <span><i class="bi bi-hdd"></i> cached</span>
+                    </div>
+                    <div class="seg-row" id="heroSegs"></div>
+                  </div>
+                </div>
+              </div>
+              <span class="float-chip c1"><i class="bi bi-lock text-info"></i> 127.0.0.1 only</span>
+              <span class="float-chip c2"><i class="bi bi-layers text-success"></i> HLS as one asset</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="#features" class="scroll-hint" aria-label="Scroll to features"><i class="bi bi-chevron-double-down fs-4"></i></a>
+    </header>
+
+    <section class="band py-4">
+      <div class="container">
+        <div class="row text-center g-4">
+          <div class="col-6 col-md-3 reveal">
+            <div class="stat-num text-gradient" data-count="0">0</div>
+            <div class="text-body-secondary small mt-1">Rust toolchain needed</div>
+          </div>
+          <div class="col-6 col-md-3 reveal" style="--d: 0.08s">
+            <div class="stat-num text-gradient" data-count="4">0</div>
+            <div class="text-body-secondary small mt-1">Android ABIs built in</div>
+          </div>
+          <div class="col-6 col-md-3 reveal" style="--d: 0.16s">
+            <div class="stat-num text-gradient" data-count="2">0</div>
+            <div class="text-body-secondary small mt-1">platforms: iOS and Android</div>
+          </div>
+          <div class="col-6 col-md-3 reveal" style="--d: 0.24s">
+            <div class="stat-num text-gradient">MIT</div>
+            <div class="text-body-secondary small mt-1">open source</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="text-center mx-auto mb-5 reveal" style="max-width: 40rem">
+          <div class="section-kicker mb-2">Features</div>
+          <h2 class="fw-bold display-6">Everything between the player and the disk</h2>
+          <p class="text-body-secondary">Each item below is covered by the project's jest suite.</p>
+        </div>
+        <div class="row g-4">
+          <div class="col-md-6 col-xl-3 reveal">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-cpu"></i></div>
+              <h3 class="h5">Rust core</h3>
+              <p class="text-body-secondary mb-0">Downloads, verifies, saves and serves video without JavaScript on the data path.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.08s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-collection-play"></i></div>
+              <h3 class="h5">HLS and MP4</h3>
+              <p class="text-body-secondary mb-0">Playlist plus segments are evicted as one whole asset, with byte-range support.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.16s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-sliders"></i></div>
+              <h3 class="h5">Your eviction policy</h3>
+              <p class="text-body-secondary mb-0">Bound by videos or bytes, or write your own <code>chooseVictims</code>.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.24s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-key"></i></div>
+              <h3 class="h5">Signed URL friendly</h3>
+              <p class="text-body-secondary mb-0">Declarative <code>keyRules</code> keep a re-signed CloudFront URL on the same cache entry.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-fast-forward-circle"></i></div>
+              <h3 class="h5">Prefetch while scrolling</h3>
+              <p class="text-body-secondary mb-0"><code>usePrefetch</code> warms a sliding window and never competes with playback.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.08s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-bug"></i></div>
+              <h3 class="h5">Debuggable</h3>
+              <p class="text-body-secondary mb-0"><code>dump()</code>, <code>status()</code>, <code>explainKey(url)</code> and a log ring.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.16s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-shield-lock"></i></div>
+              <h3 class="h5">Loopback and secret</h3>
+              <p class="text-body-secondary mb-0">Listens on loopback only and refuses every request that lacks its secret.</p>
+            </div>
+          </div>
+          <div class="col-md-6 col-xl-3 reveal" style="--d: 0.24s">
+            <div class="glass-card">
+              <div class="icon-tile"><i class="bi bi-phone"></i></div>
+              <h3 class="h5">Expo config plugin</h3>
+              <p class="text-body-secondary mb-0">Works with Expo Dev Client and prebuild. Not Expo Go: it ships a custom TurboModule.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how" class="section dotted">
+      <div class="container">
+        <div class="text-center mx-auto mb-5 reveal" style="max-width: 40rem">
+          <div class="section-kicker mb-2">How it works</div>
+          <h2 class="fw-bold display-6">A local server your player already understands</h2>
+          <p class="text-body-secondary">
+            Resolve a playable address, hand it to <code>react-native-video</code>, and the core does the rest.
+          </p>
+        </div>
+        <div class="flow mb-5">
+          <div class="flow-node reveal"><i class="bi bi-phone"></i><div class="fw-semibold mt-2">Your app</div><div class="small text-body-secondary">useAsyncCache</div></div>
+          <div class="flow-node reveal" style="--d: 0.08s"><i class="bi bi-play-btn"></i><div class="fw-semibold mt-2">Video player</div><div class="small text-body-secondary">react-native-video</div></div>
+          <div class="flow-node is-core reveal" style="--d: 0.16s"><i class="bi bi-hdd-network"></i><div class="fw-semibold mt-2">Rust core</div><div class="small text-body-secondary">127.0.0.1 + secret</div></div>
+          <div class="flow-node reveal" style="--d: 0.24s"><i class="bi bi-database"></i><div class="fw-semibold mt-2">Disk cache</div><div class="small text-body-secondary">your eviction policy</div></div>
+          <div class="flow-node reveal" style="--d: 0.32s"><i class="bi bi-cloud"></i><div class="fw-semibold mt-2">Origin / CDN</div><div class="small text-body-secondary">HLS or MP4</div></div>
+        </div>
+        <div class="row justify-content-center">
+          <div class="col-lg-8 reveal">
+            <div class="glass-card">
+              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <h3 class="h5 mb-0">Segment simulator</h3>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Simulate a launch">
+                  <button type="button" class="btn btn-outline-warning" data-sim="first">Launch 1</button>
+                  <button type="button" class="btn btn-outline-success" data-sim="second">Launch 2</button>
+                </div>
+              </div>
+              <div class="seg-row" id="simSegs" style="grid-template-columns: repeat(24, 1fr)"></div>
+              <div class="d-flex justify-content-between mt-3 small">
+                <span><span class="text-warning">●</span> from origin: <strong id="simOrigin">0</strong></span>
+                <span><span class="text-success">●</span> from cache: <strong id="simCache">0</strong></span>
+              </div>
+              <p class="small text-body-secondary mt-3 mb-0">
+                An illustration of the idea that a second launch fetches fewer segments. It is not a benchmark: the project
+                claims no speed gain (see <a href="https://github.com/nguyenvanphituoc/react-native-cache-video/blob/main/docs/performance.md">performance notes</a>).
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="code" class="section">
+      <div class="container">
+        <div class="text-center mx-auto mb-5 reveal" style="max-width: 40rem">
+          <div class="section-kicker mb-2">Code</div>
+          <h2 class="fw-bold display-6">A few lines to wire up</h2>
+        </div>
+        <div class="row justify-content-center">
+          <div class="col-lg-9 reveal">
+            <div class="code-card">
+              <ul class="nav nav-tabs border-0 px-2 pt-2" role="tablist">
+                <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-provider" type="button" role="tab">Provider</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-play" type="button" role="tab">Play</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-prefetch" type="button" role="tab">Prefetch</button></li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-keys" type="button" role="tab">Signed URLs</button></li>
+              </ul>
+              <div class="tab-content border-top border-secondary-subtle">
+                <div class="tab-pane fade show active" id="tab-provider" role="tabpanel">
+<pre><code><span class="tok-k">import</span> { CacheManagerProvider } <span class="tok-k">from</span> <span class="tok-s">'react-native-cache-video'</span>;
+
+<span class="tok-c">// Bound the cache and say what you want logged.</span>
+&lt;CacheManagerProvider
+  config={{
+    cache: { maxVideos: 20 },
+    logging: { level: <span class="tok-s">'info'</span>, onLog: (event) =&gt; console.log(event) },
+  }}
+  onConfigError={(error) =&gt; console.warn(error.code)}
+&gt;
+  {children}
+&lt;/CacheManagerProvider&gt;</code></pre>
+                </div>
+                <div class="tab-pane fade" id="tab-play" role="tabpanel">
+<pre><code><span class="tok-k">import</span> { useAsyncCache } <span class="tok-k">from</span> <span class="tok-s">'react-native-cache-video'</span>;
+
+<span class="tok-k">const</span> { setVideoPlayUrlBy, cachedVideoUrl } = useAsyncCache();
+React.useEffect(() =&gt; {
+  setVideoPlayUrlBy(videoUrl);
+}, [setVideoPlayUrlBy, videoUrl]);
+
+&lt;Video source={{ uri: cachedVideoUrl }} /&gt;;</code></pre>
+                </div>
+                <div class="tab-pane fade" id="tab-prefetch" role="tabpanel">
+<pre><code><span class="tok-k">const</span> { currentIndex, onViewableItemsChanged, viewabilityConfig } =
+  usePrefetch(urls, {
+    ahead: 3,        <span class="tok-c">// warm 3 items ahead of the visible one</span>
+    behind: 1,       <span class="tok-c">// and 1 behind</span>
+    segmentCount: 2, <span class="tok-c">// HLS: playlist + first N segments</span>
+  });
+
+&lt;FlatList
+  data={items}
+  onViewableItemsChanged={onViewableItemsChanged}
+  viewabilityConfig={viewabilityConfig}
+  renderItem={...}
+/&gt;;</code></pre>
+                </div>
+                <div class="tab-pane fade" id="tab-keys" role="tabpanel">
+<pre><code>&lt;CacheManagerProvider
+  config={{ keyRules: [{ rule: <span class="tok-s">'dropParams'</span>, params: [<span class="tok-s">'session'</span>] }] }}
+&gt;
+
+<span class="tok-c">// Check what a URL turns into:</span>
+<span class="tok-k">const</span> { key, rule, applied } = <span class="tok-k">await</span> cacheManager.explainKey(url);</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section band">
+      <div class="container">
+        <div class="row gy-5 gx-lg-5 align-items-start">
+          <div class="col-lg-6 reveal">
+            <div class="section-kicker mb-2">Install</div>
+            <h2 class="fw-bold display-6 mb-3">Add it to your app</h2>
+            <p class="text-body-secondary">
+              You need no Rust toolchain: the package holds the built core for Android (<code>armeabi-v7a</code>,
+              <code>arm64-v8a</code>, <code>x86</code>, <code>x86_64</code>) and iOS. A download is about 14 MB.
+            </p>
+            <div class="install-chip mb-3">
+              <code>yarn add react-native-blob-util react-native-url-polyfill react-native-cache-video</code>
+              <button class="btn btn-sm copy-btn ms-auto" type="button" data-copy="yarn add react-native-blob-util react-native-url-polyfill react-native-cache-video" aria-label="Copy command"><i class="bi bi-clipboard"></i></button>
+            </div>
+            <ul class="list-unstyled text-body-secondary">
+              <li class="mb-2"><i class="bi bi-check2-circle text-success me-2"></i>New Architecture only (React Native 0.76 or newer)</li>
+              <li class="mb-2"><i class="bi bi-check2-circle text-success me-2"></i>Android minSdk 24 · iOS 15.1 or newer</li>
+              <li class="mb-2"><i class="bi bi-check2-circle text-success me-2"></i>Expo: Dev Client with <code>npx expo prebuild</code> and the config plugin</li>
+            </ul>
+          </div>
+          <div class="col-lg-6 reveal" style="--d: 0.1s">
+            <div class="code-card">
+              <div class="px-3 py-2 small text-secondary border-bottom border-secondary-subtle">app.json (Expo)</div>
+<pre><code>{ <span class="tok-s">"expo"</span>: { <span class="tok-s">"plugins"</span>: [<span class="tok-s">"react-native-cache-video"</span>] } }</code></pre>
+              <div class="px-3 py-2 small text-secondary border-top border-bottom border-secondary-subtle">then</div>
+<pre><code>npx expo prebuild
+npx expo run:ios   <span class="tok-c"># or run:android</span></code></pre>
+            </div>
+            <p class="small text-body-secondary mt-3">
+              The plugin permits cleartext only to <code>127.0.0.1</code> and <code>localhost</code> — never
+              <code>NSAllowsArbitraryLoads</code>. React Native CLI apps add the same two exceptions by hand;
+              see the <a href="https://github.com/nguyenvanphituoc/react-native-cache-video#installation">README</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="text-center mx-auto mb-5 reveal" style="max-width: 40rem">
+          <div class="section-kicker mb-2">FAQ</div>
+          <h2 class="fw-bold display-6">Questions</h2>
+        </div>
+        <div class="row justify-content-center">
+          <div class="col-lg-8 reveal">
+            <div class="accordion" id="faqList">
+              <div class="accordion-item">
+                <h3 class="accordion-header"><button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#q1">Does it work in Expo Go?</button></h3>
+                <div id="q1" class="accordion-collapse collapse show" data-bs-parent="#faqList"><div class="accordion-body text-body-secondary">No. It ships a custom TurboModule, so use an Expo Dev Client with prebuild.</div></div>
+              </div>
+              <div class="accordion-item">
+                <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#q2">Is the old architecture supported?</button></h3>
+                <div id="q2" class="accordion-collapse collapse" data-bs-parent="#faqList"><div class="accordion-body text-body-secondary">No. The library is New Architecture only (React Native 0.76 or newer). Use v0.3.x on older React Native.</div></div>
+              </div>
+              <div class="accordion-item">
+                <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#q3">Are cached files encrypted?</button></h3>
+                <div id="q3" class="accordion-collapse collapse" data-bs-parent="#faqList"><div class="accordion-body text-body-secondary">No. The Rust core listens on loopback only and refuses requests without its secret, but cached files are not encrypted. See the security notes.</div></div>
+              </div>
+              <div class="accordion-item">
+                <h3 class="accordion-header"><button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#q4">What if my config is refused?</button></h3>
+                <div id="q4" class="accordion-collapse collapse" data-bs-parent="#faqList"><div class="accordion-body text-body-secondary">Nothing starts: no server, and no fallback to the JavaScript proxy. <code>onConfigError</code> tells you why.</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section pt-0">
+      <div class="container">
+        <div class="glass-card text-center py-5 reveal" style="background: url('assets/img/hero-backdrop.svg') center / cover">
+          <h2 class="fw-bold display-6 text-white">Stop re-downloading the same video</h2>
+          <p class="text-white-50 mb-4">Open source under the MIT license.</p>
+          <a class="btn btn-grad btn-lg px-4" href="https://github.com/nguyenvanphituoc/react-native-cache-video"><i class="bi bi-github me-2"></i>Star on GitHub</a>
+        </div>
+      </div>
+    </section>
+
+    <footer class="py-4">
+      <div class="container d-flex flex-wrap justify-content-between gap-2 small text-body-secondary">
+        <span>© react-native-cache-video · MIT</span>
+        <span class="d-flex flex-wrap gap-3">
+          <a class="link-secondary" href="https://www.npmjs.com/package/react-native-cache-video">npm</a>
+          <a class="link-secondary" href="https://github.com/nguyenvanphituoc/react-native-cache-video">GitHub</a>
+          <a class="link-secondary" href="https://github.com/nguyenvanphituoc/react-native-cache-video/blob/main/docs/README.md">Docs</a>
+          <a class="link-secondary" href="https://github.com/nguyenvanphituoc/react-native-cache-video/blob/main/CHANGELOG.md">Changelog</a>
+        </span>
+      </div>
+    </footer>
+
+    <script
+      src="https://code.jquery.com/jquery-3.7.1.min.js"
+      integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs"
+      crossorigin="anonymous"
+    ></script>
+    <script
+      src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+      integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+      crossorigin="anonymous"
+    ></script>
+    <script src="assets/js/main.js"></script>
+  </body>
+</html>
