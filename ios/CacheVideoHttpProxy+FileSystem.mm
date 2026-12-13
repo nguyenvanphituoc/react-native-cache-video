@@ -209,9 +209,17 @@ RCT_EXPORT_METHOD(fsRead: (NSString *) path
             RNCVFsReject(reject, error, source);
             return;
         }
-        resolve([encoding isEqualToString:@"base64"]
-                    ? [data base64EncodedStringWithOptions:0]
-                    : ([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @""));
+        if ([encoding isEqualToString:@"base64"]) {
+            resolve([data base64EncodedStringWithOptions:0]);
+            return;
+        }
+        NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (!text) {
+            // Android refuses the same file: neither answers with a made-up text.
+            reject(@"FS_FAILED", @"the file is not valid UTF-8", nil);
+            return;
+        }
+        resolve(text);
     });
 }
 

@@ -10,8 +10,8 @@
 //! A host is a name written in full, or `*.` and a name for every name under
 //! it (not the name itself). Nothing is sent to a host no rule names. A header
 //! that the core sets itself (the range, the length, the connection) is refused.
-//! A header named `Authorization` or `Cookie` is dropped by the client when an
-//! origin redirects to another host; any other name follows a redirect.
+//! The rules are judged again for the host of each redirect, so a header a rule
+//! gave is sent to a host only if a rule names that host.
 
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -132,7 +132,10 @@ impl OriginHeaders {
             };
             let name = name.trim_end_matches('.').to_ascii_lowercase();
             let plain = |c: char| c.is_ascii_alphanumeric() || "-.:".contains(c);
-            if name.is_empty() || !name.chars().all(plain) || name.contains("..") {
+            // A colon is for an IPv6 address; one colon is a port, which a host
+            // never carries here, so such a rule would never match.
+            let port = name.matches(':').count() == 1;
+            if name.is_empty() || !name.chars().all(plain) || name.contains("..") || port {
                 return Err(fail(Some(at), "host", "not a host name"));
             }
             let Some(Json::Obj(pairs)) = member("headers") else {

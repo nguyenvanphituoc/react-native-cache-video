@@ -235,8 +235,8 @@ export interface CoreConfig {
      * `Accept-Encoding`, ...) is refused. At most 100 rules of 1 to 32 headers.
      * A later `configure` replaces the list; `[]` removes it.
      *
-     * The client drops `Authorization` and `Cookie` when an origin redirects to
-     * another host; a header with any other name follows the redirect.
+     * Redirects are followed by the core, and the rules are read again for the
+     * host of each hop: a header is sent only to a host a rule names.
      */
     headers?: CoreOriginHeaderRule[];
   };

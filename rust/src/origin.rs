@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::HeaderMap;
+use reqwest::header::{
+    HeaderMap, AUTHORIZATION, COOKIE, LOCATION, PROXY_AUTHORIZATION, WWW_AUTHENTICATE,
+};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, Url};
 use rustls::ClientConfig;
@@ -22,6 +24,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest answer of an origin for one file.
 const FILE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+/// Redirects followed for one request.
+const MAX_REDIRECTS: usize = 10;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OriginError {
@@ -219,15 +223,9 @@ impl Origin {
             .read_timeout(patience)
             .no_proxy()
             .dns_resolver(Arc::new(guard))
-            // An address written as such is not looked up, here or after a
-            // redirect.
-            .redirect(Policy::custom(move |attempt| {
-                if guard.permits(attempt.url()) {
-                    Policy::default().redirect(attempt)
-                } else {
-                    attempt.error(OriginError::PrivateAddress)
-                }
-            }))
+            // Redirects are followed by `request`, so that the header rules are
+            // judged again for each host and the guard sees each address.
+            .redirect(Policy::none())
             .build()
             .map_err(io::Error::other)?;
         Ok(Self {
@@ -247,38 +245,80 @@ impl Origin {
         self.file_limit
     }
 
-    /// Asks the origin. An answer of any status is `Ok`. Nothing is connected
-    /// for a refused address or while the verifier is not ready.
+    /// Asks the origin and follows its redirects, at most `MAX_REDIRECTS`. An
+    /// answer of any other status is `Ok`. Nothing is connected for a refused
+    /// address or while the verifier is not ready. The header rules are judged
+    /// again for the host of each hop: a header a rule gave is not sent to a
+    /// host the rules do not name. The headers the caller gave stay on every
+    /// hop, except the ones that name the origin's own credentials when the
+    /// host changes.
     pub async fn request(
         &self,
         method: Method,
         address: &str,
         headers: HeaderMap,
     ) -> Result<Response, OriginError> {
-        let url = parse(address)?;
-        if !self.guard.permits(&url) {
-            return Err(OriginError::PrivateAddress);
-        }
-        // Plain addresses too: an origin may redirect them to https.
-        if !(self.verifier_ready)() {
-            return Err(OriginError::VerifierNotReady);
-        }
-        let mut headers = headers;
-        if let (Some(rules), Some(host)) = (crate::originheaders::current(), url.host_str()) {
-            rules.apply(host, &mut headers);
-        }
-        let request = self.client.request(method, url).headers(headers);
-        request.send().await.map_err(|error| {
-            if certificate_refused(&error) {
-                OriginError::CertificateRefused
-            } else if cause(&error, &|e| {
-                e.downcast_ref() == Some(&OriginError::PrivateAddress)
-            }) {
-                OriginError::PrivateAddress
-            } else {
-                OriginError::Unreachable
+        let mut url = parse(address)?;
+        let mut method = method;
+        let mut base = headers;
+        let rules = crate::originheaders::current();
+        let mut hops = 0;
+        loop {
+            // The address written as such is not looked up, here or after a
+            // redirect.
+            if !self.guard.permits(&url) {
+                return Err(OriginError::PrivateAddress);
             }
-        })
+            // Plain addresses too: an origin may redirect them to https.
+            if !(self.verifier_ready)() {
+                return Err(OriginError::VerifierNotReady);
+            }
+            let mut sent = base.clone();
+            if let (Some(rules), Some(host)) = (&rules, url.host_str()) {
+                rules.apply(host, &mut sent);
+            }
+            let answer = self
+                .client
+                .request(method.clone(), url.clone())
+                .headers(sent)
+                .send()
+                .await
+                .map_err(|error| {
+                    if certificate_refused(&error) {
+                        OriginError::CertificateRefused
+                    } else if cause(&error, &|e| {
+                        e.downcast_ref() == Some(&OriginError::PrivateAddress)
+                    }) {
+                        OriginError::PrivateAddress
+                    } else {
+                        OriginError::Unreachable
+                    }
+                })?;
+            let status = answer.status();
+            let moved = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308);
+            let Some(next) = moved
+                .then(|| answer.headers().get(LOCATION))
+                .flatten()
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| url.join(value).ok())
+            else {
+                return Ok(answer);
+            };
+            if hops == MAX_REDIRECTS {
+                return Err(OriginError::Unreachable);
+            }
+            hops += 1;
+            let next = parse(next.as_str())?;
+            if next.host_str() != url.host_str() || next.port() != url.port() {
+                for name in [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE] {
+                    base.remove(name);
+                }
+            }
+            if status.as_u16() == 303 && method != Method::HEAD {
+                method = Method::GET;
+            }
+            url = next;
+        }
     }
 }
 

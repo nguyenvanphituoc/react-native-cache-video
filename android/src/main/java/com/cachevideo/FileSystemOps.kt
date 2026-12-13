@@ -5,6 +5,9 @@ import android.util.Base64
 import com.facebook.react.bridge.Promise
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -76,7 +79,21 @@ internal object FileSystemOps {
 
   fun read(path: String, encoding: String, promise: Promise) = run(promise) {
     val bytes = existing(file(path), path).readBytes()
-    if (encoding == "base64") Base64.encodeToString(bytes, Base64.NO_WRAP) else String(bytes, Charsets.UTF_8)
+    if (encoding == "base64") {
+      Base64.encodeToString(bytes, Base64.NO_WRAP)
+    } else {
+      // A file that is not valid UTF-8 is refused, as on iOS, not read with
+      // replacement characters.
+      try {
+        Charsets.UTF_8.newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(bytes))
+          .toString()
+      } catch (e: CharacterCodingException) {
+        throw IOException("the file is not valid UTF-8")
+      }
+    }
   }
 
   fun write(path: String, content: String, encoding: String, promise: Promise) = run(promise) {

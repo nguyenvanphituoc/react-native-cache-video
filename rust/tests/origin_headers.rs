@@ -140,6 +140,10 @@ fn refuses_what_is_not_a_good_set_and_keeps_the_previous_rules() {
             "origin.headers[0].host",
         ),
         (
+            r#"[{"host":"cdn.example.com:8443","headers":{"A":"b"}}]"#,
+            "origin.headers[0].host",
+        ),
+        (
             r#"[{"host":"h","headers":{}}]"#,
             "origin.headers[0].headers",
         ),
@@ -183,4 +187,40 @@ fn an_empty_set_takes_the_rules_away() {
     let (status, _) = Player::get(session.port as u16, &origin.url("/seg.ts")).whole();
     assert_eq!(status, 200);
     assert!(!origin.head(0).to_ascii_lowercase().contains("x-token"));
+}
+
+/// Two origins under two names: `127.0.0.1` answers with a redirect to
+/// `localhost`, which answers with the file.
+fn redirecting() -> (Upstream, Upstream) {
+    let target = Upstream::serving(200, b"bytes");
+    let location = format!("Location: http://localhost:{}/seg.ts\r\n", target.port);
+    let start = Upstream::new(move |_, stream| common::respond(stream, 302, &location, b""));
+    (start, target)
+}
+
+#[test]
+fn a_header_is_not_sent_to_the_host_of_a_redirect_that_no_rule_names() {
+    let session = Session::new();
+    set_rules(r#"[{"host":"127.0.0.1","headers":{"X-Api-Key":"secret"}}]"#);
+    let (start, target) = redirecting();
+    let (status, _) = Player::get(session.port as u16, &start.url("/seg.ts")).whole();
+    assert_eq!(status, 200);
+    assert!(head_has(&start.head(0), "x-api-key", "secret"));
+    assert_eq!(target.requests(), 1);
+    let head = target.head(0).to_ascii_lowercase();
+    assert!(!head.contains("x-api-key"), "{head}");
+}
+
+#[test]
+fn a_redirect_to_a_host_a_rule_names_gets_the_headers_of_that_rule() {
+    let session = Session::new();
+    set_rules(
+        r#"[{"host":"127.0.0.1","headers":{"X-Api-Key":"first"}},
+            {"host":"localhost","headers":{"X-Api-Key":"second"}}]"#,
+    );
+    let (start, target) = redirecting();
+    let (status, _) = Player::get(session.port as u16, &start.url("/seg.ts")).whole();
+    assert_eq!(status, 200);
+    assert!(head_has(&start.head(0), "x-api-key", "first"));
+    assert!(head_has(&target.head(0), "x-api-key", "second"));
 }

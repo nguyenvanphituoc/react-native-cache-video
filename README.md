@@ -66,7 +66,7 @@ A `config` that is refused starts nothing: no server, and **no fallback to the J
 
 ### Upgrading from 0.7.x
 
-**Breaking:** `react-native-url-polyfill` and `react-native-blob-util` are no longer peer dependencies. The library has its own URL parser and its own file system and download code, on iOS and Android. Remove them from your app if you installed them only for this library (leave them if your app uses them), then run `pod install`. Caches written by earlier versions are still found: the cache folders are the same.
+**Breaking:** `react-native-url-polyfill` and `react-native-blob-util` are no longer peer dependencies. The library has its own URL parser and its own file system and download code, on iOS and Android. Remove them from your app if you installed them only for this library (leave them if your app uses them), then run `pod install`. **The package root no longer re-exports `react-native-blob-util`:** an app that imported its names (`ReactNativeBlobUtil`, `fs`, `Encoding`, `FetchBlobResponse`, ...) from `react-native-cache-video` must install `react-native-blob-util` itself and import them from it. Caches written by earlier versions are still found: the cache folders are the same.
 
 ## Requirements
 
@@ -264,7 +264,7 @@ The Rust core calls the origin itself, so your `axios` configuration, intercepto
 ```
 
 Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again; `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
-**Redirects:** the client drops `Authorization` and `Cookie` when an origin redirects to another host; a header with any other name follows the redirect. Not available with `legacyJsProxy`.
+**Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too. Not available with `legacyJsProxy`.
 
 ## Documentation
 
