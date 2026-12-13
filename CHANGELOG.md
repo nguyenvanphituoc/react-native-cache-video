@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+Patch release. **No change to the public API or to behaviour.**
+
+- **A smaller package.** The type declarations are built from `src/` only. Before, the build also compiled whatever the test files import, so 0.8.0 shipped declaration files for `example/`, `scripts/` and `site/` under `lib/typescript/`. The package now holds 534 files instead of 592, and `lib/typescript/` holds only `src/`. The `types` entry is unchanged.
+
 ## 0.8.0
 
 Minor release. **Breaking:** `react-native-url-polyfill` and `react-native-blob-util` are no longer peer dependencies, and the package root no longer re-exports the names of `react-native-blob-util` (`ReactNativeBlobUtil`, `fs`, `Encoding`, `FetchBlobResponse`, ...); see the README ("Upgrading from 0.7.x"). The rest of the public API and the cache folders are unchanged.
