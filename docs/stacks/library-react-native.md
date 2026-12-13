@@ -96,7 +96,7 @@ No folder is moved. Layers are assigned to what exists:
   4. no circular imports
   Prove it works by adding a forbidden import and seeing `lint` fail.
 - `DEP-03` (core free of frameworks) → core does not import `react`, `react-native` or native libraries.
-- `DEP-05` (plain data across boundaries) → native and `react-native-blob-util` objects stay inside
+- `DEP-05` (plain data across boundaries) → native objects stay inside
   `src/Libs/`.
 - `DEP-06` (one public entry point) → consumers import only from the package root.
 - `COM-03` (events named for what happened) → event names are public API (`LIBRARY-01`).

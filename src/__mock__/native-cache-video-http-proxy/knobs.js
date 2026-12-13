@@ -113,9 +113,11 @@ const methods = {
   },
   __setDownloadResponse(response) {
     s.downloadBehavior = { kind: 'resolve', value: response };
+    s.downloadKnobSet = true;
   },
   __setDownloadError(error) {
     s.downloadBehavior = { kind: 'reject', error };
+    s.downloadKnobSet = true;
   },
 };
 

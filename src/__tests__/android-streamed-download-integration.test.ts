@@ -129,12 +129,12 @@ describe('TASK-008 — full chain: prepareSourceMedia(url) → dataTask (Android
       });
     });
 
-    it('produces a cache-index entry with the same shape the pre-existing iOS/blob-util path produces for an equivalent input', async () => {
+    it('produces a cache-index entry with the same shape on iOS for an equivalent input (one transport since 0.8)', async () => {
       const manager = new CacheManager('android-integration-parity', false);
       manager.enableMemoryCache(new FreePolicy());
       const payload = 'p'.repeat(4096);
 
-      // Android leg — the new transport this feature built.
+      // Android leg.
       const androidUrl = 'https://cdn.example.com/videos/android-parity.mp4';
       const androidFinal = CacheKeyPolicy.filePathFor(
         androidUrl,
@@ -153,15 +153,16 @@ describe('TASK-008 — full chain: prepareSourceMedia(url) → dataTask (Android
         CacheKeyPolicy.keyFor(androidUrl)
       ) as any;
 
-      // iOS leg — the pre-existing, unmodified blob-util path (R5: this
-      // feature must leave it byte-for-byte unaffected).
+      // iOS leg — the same native transport, called from the iOS platform.
       (Platform as { OS: string }).OS = 'ios';
       try {
         const iosUrl = 'https://cdn.example.com/videos/ios-parity.mp4';
-        BlobUtilMock.__setFetchResponse({
-          data: payload,
-          headers: { 'Content-Length': String(payload.length) },
-        });
+        const iosFinal = CacheKeyPolicy.filePathFor(
+          iosUrl,
+          manager.cacheFolder,
+          KEY_PREFIX
+        );
+        BlobUtilMock.__seedFile(tempCachePathFor(iosFinal), payload);
         await manager.preCacheFor(iosUrl);
         const iosEntry = manager.memoryCache?.get(
           CacheKeyPolicy.keyFor(iosUrl)

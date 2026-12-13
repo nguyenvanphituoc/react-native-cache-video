@@ -11,8 +11,8 @@ Current, verified against the code — not a wish list. Open items of the Rust c
 - **Sliding-window prefetch has not been run on a physical device.** The 2026-07-26 iOS smoke
   symptom (playlists warming, first N segments never landing) *was* root-caused and fixed — see
   [Master playlists](hls-and-ranges.md#master-playlists) — and verified end-to-end against a live CDN, but not yet
-  on real hardware with `react-native-blob-util` doing the I/O.
-- **`react-native-blob-util`'s `.cancel()` fidelity is unverified on real devices.** Cancellation
+  on real hardware with the library's own native download doing the I/O.
+- **`cancelDownload` fidelity is unverified on real iOS devices.** Cancellation
   is correct at the library's own seam; whether the underlying transfer actually stops is untested
   on hardware.
 - **Android error-path behaviour is unverified on hardware** since the base64 fix.

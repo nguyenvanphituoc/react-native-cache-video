@@ -8,7 +8,8 @@ import type {
   CoreConfig,
 } from './types/type';
 import { FileBucket, FileSystemManager } from './Libs/fileSystem';
-import { SimpleSessionProvider, type Encoding } from './Libs/session';
+import { SimpleSessionProvider } from './Libs/session';
+import type { Encoding } from './types/transport';
 import { BridgeServer } from './Libs/httpProxy';
 import { CacheFileRepository } from './Libs/verifiedWrite';
 import type {

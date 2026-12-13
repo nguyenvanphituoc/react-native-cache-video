@@ -23,6 +23,8 @@ const s = {
   violations: [],
   startBehavior: defaultStartBehavior(),
   downloadBehavior: defaultDownloadBehavior(),
+  // true once a test scripted the native answer itself (see http.js)
+  downloadKnobSet: false,
   // requestId -> the Promise executor's `reject`, for in-flight downloadToFile
   // calls only (removed once settled, either way).
   pendingDownloads: new Map(),
@@ -62,6 +64,7 @@ function resetState() {
   s.violations.length = 0;
   s.startBehavior = defaultStartBehavior();
   s.downloadBehavior = defaultDownloadBehavior();
+  s.downloadKnobSet = false;
   s.pendingDownloads.clear();
   s.rustCoreMissing = false;
   s.rustPort = 0;

@@ -63,6 +63,27 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     DownloadTransport.cancel(requestId, promise)
   }
 
+  // See FileSystemOps.
+  override fun fsDirs(): String = FileSystemOps.dirs(reactContext)
+
+  override fun fsStat(path: String, promise: Promise) = FileSystemOps.stat(path, promise)
+
+  override fun fsList(path: String, promise: Promise) = FileSystemOps.list(path, promise)
+
+  override fun fsMkdir(path: String, promise: Promise) = FileSystemOps.mkdir(path, promise)
+
+  override fun fsRemove(path: String, promise: Promise) = FileSystemOps.remove(path, promise)
+
+  override fun fsMove(from: String, to: String, promise: Promise) = FileSystemOps.move(from, to, promise)
+
+  override fun fsCopy(from: String, to: String, promise: Promise) = FileSystemOps.copy(from, to, promise)
+
+  override fun fsRead(path: String, encoding: String, promise: Promise) =
+    FileSystemOps.read(path, encoding, promise)
+
+  override fun fsWrite(path: String, content: String, encoding: String, promise: Promise) =
+    FileSystemOps.write(path, content, encoding, promise)
+
   override fun rustStart(port: Double, promise: Promise) {
     rust.start(port, promise) { RustCore.start(it) }
   }

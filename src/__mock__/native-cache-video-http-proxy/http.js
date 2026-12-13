@@ -129,6 +129,50 @@ const methods = {
       );
     }
 
+    // A test that scripted a fetch response (BlobUtilMock.__setFetchResponse,
+    // __queueFetchResponse, __setFetchError) runs the download on the
+    // in-memory engine: it writes the scripted body to `destPath` and answers
+    // with the scripted status and headers. `config` is called with what the
+    // library asked for, so tests can read the path and headers it used.
+    // Otherwise a download answers with the native knob (default: a 200); and
+    // leaves an empty file at `destPath` unless a test put one there.
+    const engine = require('../react-native-blob-util');
+    if (engine.__isScripted() && !s.downloadKnobSet) {
+      const parsedHeaders = JSON.parse(headersJson || '{}');
+      const hasHeaders = Object.keys(parsedHeaders).length > 0;
+      const fetchTask = engine
+        .config({
+          overwrite: true,
+          fileCache: true,
+          path: destPath,
+          ...(hasHeaders ? { headers: parsedHeaders } : {}),
+        })
+        .fetch('GET', url, parsedHeaders);
+      const promise = new Promise((resolve, reject) => {
+        s.pendingDownloads.set(requestId, {
+          reject: (error) => {
+            fetchTask.cancel();
+            reject(error);
+          },
+        });
+        fetchTask.then(
+          (response) => {
+            s.pendingDownloads.delete(requestId);
+            resolve(JSON.stringify(response.respInfo));
+          },
+          (error) => {
+            s.pendingDownloads.delete(requestId);
+            reject(error);
+          }
+        );
+      });
+      promise.catch(() => {});
+      return promise;
+    }
+    if (typeof destPath === 'string' && !engine.__hasFile(destPath)) {
+      engine.__seedFile(destPath, '');
+    }
+
     if (s.downloadBehavior.kind === 'reject') {
       const rejection = Promise.reject(s.downloadBehavior.error);
       rejection.catch(() => {});

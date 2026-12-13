@@ -15,8 +15,7 @@ import okio.sink
 import org.json.JSONObject
 
 // Streams a download straight to a file and tracks the in-flight calls.
-// iOS counterpart: `downloadToFile` / `cancelDownload` reject NOT_IMPLEMENTED
-// (the transport is Android-only; JS gates on Platform.OS).
+// iOS counterpart: CacheVideoHttpProxy+Download.mm — the two answer the same.
 internal object DownloadTransport {
   // In-flight downloadToFile Calls, keyed by requestId — same key-space
   // convention as Server's NanoHTTPD `responses` map (RH3). Written from the
@@ -34,7 +33,7 @@ internal object DownloadTransport {
   // Reuses RN's own shared OkHttpClientProvider singleton rather than building
   // a fresh OkHttpClient, so this module adds no second connection/thread pool.
   //
-  // Non-2xx origin status still RESOLVES (mirrors blob-util's contract, R3);
+  // Non-2xx origin status still RESOLVES (the contract blob-util had, R3);
   // only a transport/write failure or a concurrent cancelDownload rejects.
   fun download(url: String, headersJson: String, destPath: String, requestId: String, promise: Promise) {
     val call: Call
@@ -111,8 +110,8 @@ internal object DownloadTransport {
 
   // Preserves whatever header casing/shape the origin sent — the same
   // casing/shape contract contentLengthOf/contentRangeOf (verifiedWrite.ts /
-  // PreCacheProvider.ts) already scan case-insensitively for blob-util's
-  // respInfo.headers (discovered-seed.md item 3).
+  // PreCacheProvider.ts) already scan case-insensitively for the
+  // response headers (discovered-seed.md item 3).
   private fun resultJson(response: Response): String {
     val headers = JSONObject()
     for (name in response.headers.names()) {

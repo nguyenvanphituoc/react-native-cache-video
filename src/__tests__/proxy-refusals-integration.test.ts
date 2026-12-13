@@ -63,7 +63,7 @@ describe('proxy refusals (integration)', () => {
         throw new Error('no key');
       },
     });
-    const blobUtil = require('react-native-blob-util');
+    const blobUtil = require('../__mock__/react-native-blob-util');
     const fs = (blobUtil.default ?? blobUtil).fs;
     const writeSpies = ['writeFile', 'writeStream', 'createFile', 'appendFile']
       .filter((m) => fs && typeof fs[m] === 'function')

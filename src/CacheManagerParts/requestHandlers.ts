@@ -38,7 +38,7 @@ export function addRequestHandlers(s: ManagerState) {
 
         // R1/R10 — reject a malformed origin HERE, before any transport
         // touches it. Measured on an iOS simulator: `__hls_origin_url=%` and
-        // `__hls_origin_url=not-a-url` both reached react-native-blob-util,
+        // `__hls_origin_url=not-a-url` both reached the native download,
         // whose promise then NEVER SETTLED — so no handler ever called
         // respond(), the GCDWebServer completion block never fired, and the
         // request hung until the client timed out (8s+, no bytes). A hang is

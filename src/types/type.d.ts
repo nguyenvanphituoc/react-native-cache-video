@@ -1,3 +1,5 @@
+import type { DownloadResponse, StatefulPromise } from './transport';
+
 //
 export interface RequestInterface {
   requestId: string;
@@ -126,7 +128,7 @@ export interface SessionTaskInterface {
     url: string,
     options: SessionTaskOptionsType,
     callback?: (data: any, res: any, error?: Error) => void
-  ) => StatefulPromise<FetchBlobResponse>;
+  ) => StatefulPromise<DownloadResponse>;
   cancelTask: (url: string) => void;
   cancelAllTask: () => void;
 }

@@ -15,7 +15,7 @@ import { FileSystemManager, tempCachePathFor } from '../Libs/fileSystem';
 import { isSuccessStatus } from '../Libs/verifiedWrite';
 import { PrefetchWindow } from './PrefetchWindow';
 
-import type { FetchBlobResponse, StatefulPromise } from '../Libs/session';
+import type { DownloadResponse, StatefulPromise } from '../types/transport';
 
 // HTTP/2 origins deliver lowercase header names (same rationale as
 // contentTypeOf in ProxyCacheManager). Returns null when Content-Length is
@@ -63,7 +63,7 @@ export class PreCacheProvider implements PreCacheInterface {
   // page of caching list, this data structure is array of requesting
   private preCachingList: Array<string> = [];
   // support cancel mechanism
-  private cachingUrl: { [key in string]?: StatefulPromise<FetchBlobResponse> } =
+  private cachingUrl: { [key in string]?: StatefulPromise<DownloadResponse> } =
     {};
   // support for re-cache if need
   private errorCachingList: { [key in string]?: string } = {};
