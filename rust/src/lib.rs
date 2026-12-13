@@ -6,10 +6,12 @@
 pub mod cache_name;
 mod download;
 pub use download::save_total;
+mod hop;
 pub mod index;
 pub mod keyrules;
 pub mod log;
 pub mod origin;
+pub mod originheaders;
 pub mod playlist;
 pub mod prefetch;
 mod registry;

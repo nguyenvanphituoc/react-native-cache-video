@@ -53,7 +53,6 @@ echo "making the $KIND consumer app in $APP (log: $LOG)"
 
 write_app_source() {
   cat >"$1" <<'TSX'
-import 'react-native-url-polyfill/auto';
 import * as React from 'react';
 import { SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import Video from 'react-native-video';
@@ -115,7 +114,6 @@ TSX
 install_package() {
   # an ordinary dependency: the tarball, plus what its README lists as peers
   (cd "$APP" && npm install --no-audit --no-fund "$TARBALL" \
-    react-native-blob-util@^0.24.10 react-native-url-polyfill@^2.0.0 \
     react-native-video@^6.19.2) >>"$LOG" 2>&1
 }
 

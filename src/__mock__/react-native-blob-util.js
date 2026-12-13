@@ -1,11 +1,11 @@
 /* eslint-env jest */
 /**
- * Manual mock for react-native-blob-util (TASK-001 regression net).
- *
- * Wired via the jest `moduleNameMapper` in package.json, so every
- * `import RNFetchBlob from 'react-native-blob-util'` inside the library
- * resolves here. Tests import this file directly (same module instance)
- * to reach the __ knobs below: seed files, script the next fetch
+ * In-memory file system and scriptable fetch of the jest suite (TASK-001
+ * regression net). The library no longer uses react-native-blob-util: the mock
+ * of the native module (native-cache-video-http-proxy/fs.js, http.js) runs on
+ * this engine, so `fsRead`, `fsMove`, `downloadToFile`... see the files and
+ * the fetch scripts below. Tests import this file directly (same module
+ * instance) to reach the __ knobs: seed files, script the next fetch
  * response/error, inspect the in-memory file system.
  */
 
@@ -97,13 +97,8 @@ const fs = {
     if (!files.has(source)) {
       throw new Error(`mv failed: source '${from}' does not exist`);
     }
-    // Real react-native-blob-util fs.mv FAILS when the destination already
-    // exists (BUG-6, confirmed on-device) — the mock used to silently
-    // overwrite, which is the fidelity gap that let 244 tests pass over a
-    // real bug. Match real iOS semantics: reject on an existing destination.
-    if (files.has(dest)) {
-      throw new Error(`mv failed: destination '${to}' already exists`);
-    }
+    // The native fsMove replaces an existing destination (the old
+    // blob-util mv failed on one: BUG-6).
     files.set(dest, files.get(source));
     files.delete(source);
     return true;
@@ -187,6 +182,9 @@ const defaultFetchScript = () => ({
 
 let fetchScript = defaultFetchScript();
 let fetchQueue = [];
+// True once a test scripted a response; the native mock then answers
+// downloadToFile from this engine instead of its own knob.
+let scripted = false;
 
 function buildResponse(script, configOptions) {
   if (script.error) {
@@ -259,13 +257,16 @@ const RNBlobUtilMock = {
   // --- test knobs -----------------------------------------------------------
   /** Script every subsequent fetch: {data, headers, status, path} | {error} | fn(request) */
   __setFetchResponse(script) {
+    scripted = true;
     fetchScript = script;
   },
   /** Script only the next fetch (FIFO), then fall back to the current default */
   __queueFetchResponse(script) {
+    scripted = true;
     fetchQueue.push(script);
   },
   __setFetchError(error) {
+    scripted = true;
     fetchScript = { error };
   },
   /** Seed / inspect the in-memory file system */
@@ -278,7 +279,9 @@ const RNBlobUtilMock = {
   __hasFile(path) {
     return files.has(normalize(path));
   },
+  __isScripted: () => scripted,
   __reset() {
+    scripted = false;
     files = new Map();
     seedDefaultFolders();
     fetchScript = defaultFetchScript();

@@ -1,7 +1,7 @@
 /**
  * Regressions from the review of the 0.5.2 patch.
  */
-import { URL } from 'react-native-url-polyfill';
+import { URL } from '../Utils/url';
 import RNFetchBlob from '../__mock__/react-native-blob-util';
 import { FileSystemManager } from '../Libs/fileSystem';
 import { CacheManager } from '../ProxyCacheManager';

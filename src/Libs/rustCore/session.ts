@@ -90,6 +90,12 @@ export async function sendCoreConfig(
   if (ruled.code !== 0) {
     throw refusal(ruled);
   }
+  const headed = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustOriginHeaders(JSON.stringify(config.originHeaders))
+  );
+  if (headed.code !== 0) {
+    throw refusal(headed);
+  }
   if (scope.serving) {
     const { window, concurrency, runInBackground } = config.prefetch;
     const fetched = await nativeAnswer(() =>

@@ -23,6 +23,8 @@ const s = {
   violations: [],
   startBehavior: defaultStartBehavior(),
   downloadBehavior: defaultDownloadBehavior(),
+  // true once a test scripted the native answer itself (see http.js)
+  downloadKnobSet: false,
   // requestId -> the Promise executor's `reject`, for in-flight downloadToFile
   // calls only (removed once settled, either way).
   pendingDownloads: new Map(),
@@ -44,6 +46,7 @@ const s = {
   rustInitFails: false,
   rustLog: { level: 'off', ringSize: 256 },
   rustKeyRules: [],
+  rustOriginHeaders: [],
   rustKeyRulesRefusal: null,
   rustPrefetchSettings: defaultPrefetchSettings(),
   rustPrefetchedAddresses: [],
@@ -62,6 +65,7 @@ function resetState() {
   s.violations.length = 0;
   s.startBehavior = defaultStartBehavior();
   s.downloadBehavior = defaultDownloadBehavior();
+  s.downloadKnobSet = false;
   s.pendingDownloads.clear();
   s.rustCoreMissing = false;
   s.rustPort = 0;
@@ -75,6 +79,7 @@ function resetState() {
   s.rustInitFails = false;
   s.rustLog = { level: 'off', ringSize: 256 };
   s.rustKeyRules = [];
+  s.rustOriginHeaders = [];
   s.rustKeyRulesRefusal = null;
   s.rustPrefetchSettings = defaultPrefetchSettings();
   s.rustPrefetchedAddresses = [];

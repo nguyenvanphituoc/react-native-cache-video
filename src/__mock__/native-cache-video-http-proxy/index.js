@@ -14,6 +14,7 @@ const s = require('./state');
 
 const NativeCacheVideoHttpProxyMock = {
   ...require('./http'),
+  ...require('./fs'),
   ...require('./rust-server'),
   ...require('./rust-index'),
   ...require('./rust-config'),

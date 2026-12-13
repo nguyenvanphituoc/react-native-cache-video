@@ -28,7 +28,7 @@ export function createFakeSession(): FakeSession {
     dataTask: jest.fn(async () => ({
       data: '',
       respInfo: { status: 200, headers: {} },
-    })),
+    })) as any,
     cancelTask: jest.fn(),
     cancelAllTask: jest.fn(),
     isBusy: jest.fn(() => false),

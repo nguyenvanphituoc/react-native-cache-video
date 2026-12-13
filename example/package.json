@@ -12,8 +12,6 @@
   "dependencies": {
     "react": "19.1.4",
     "react-native": "0.81.6",
-    "react-native-blob-util": "^0.24.10",
-    "react-native-url-polyfill": "^2.0.0",
     "react-native-video": "^6.19.2"
   },
   "devDependencies": {

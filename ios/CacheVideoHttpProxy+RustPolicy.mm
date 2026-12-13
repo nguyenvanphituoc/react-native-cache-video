@@ -183,6 +183,24 @@ RCT_EXPORT_METHOD(rustPrefetchStatus: (RCTPromiseResolveBlock) resolve
 #endif
 }
 
+RCT_EXPORT_METHOD(rustOriginHeaders: (id) rules
+                  resolve: (RCTPromiseResolveBlock) resolve
+                  reject: (RCTPromiseRejectBlock) reject)
+{
+    if (RNCVRejectedForFewArguments(reject, @[rules ?: NSNull.null, (id)resolve ?: NSNull.null])) {
+        return;
+    }
+#ifdef RNCV_HAS_RUST_CORE
+    if (RNCVText(rules) == NULL) {
+        reject(@"RUST_CALL_FAILED", @"rules must be a string", nil);
+        return;
+    }
+    RNCVSettleCall(rncv_core_origin_headers(RNCVText(rules)), resolve, reject);
+#else
+    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
+#endif
+}
+
 RCT_EXPORT_METHOD(rustKeyRules: (id) rules
                   resolve: (RCTPromiseResolveBlock) resolve
                   reject: (RCTPromiseRejectBlock) reject)

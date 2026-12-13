@@ -2,7 +2,7 @@
  * Pre-caching under React Native's own global `URL`.
  *
  * That `URL` appends `/` to `href`. Node and Expo do not, so no other test can
- * see it. The library has to build addresses with the polyfilled `URL`.
+ * see it. The library has to build addresses with its own `URL` (src/Utils/url).
  */
 import { FreePolicy } from '../Provider/MemoryCacheFreePolicy';
 import { CacheManager } from '../ProxyCacheManager';

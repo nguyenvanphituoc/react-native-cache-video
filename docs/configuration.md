@@ -29,6 +29,7 @@ const config: CoreConfig = {
 | `prefetch.concurrency` | videos downloading at once, 1 to 16 (the files of one video go up to four at a time) | 1 |
 | `prefetch.runInBackground` | **no effect today**: the provider stops the server in the background | `true` |
 | `keyRules` | what makes a cache key, as JSON rules applied in order: `dropParams`, `keepParams`, `dropHost`, `keepHost`, `replacePathPart` (glob pattern of at most 64 characters) | the default signing-param list |
+| `origin.headers` | headers the core sends to an origin, by host: `[{ host: 'cdn.example.com' \| '*.example.com', headers: { Name: 'value' } }]`, applied in order; nothing is sent to a host no rule names; a header the core sets itself (`Range`, `Host`, ...) is refused; a later `configure` replaces the list | none |
 | `logging.level` | `off`, `error`, `warn`, `info`, `debug` | `off` |
 | `logging.ringSize` | events kept between polls, 1 to 10000; a lost-events counter says when it overflowed | 256 |
 | `logging.evictionTimeoutMs` | how long the core waits for `chooseVictims`, 1 to 60000; after it the core applies its own policy and logs `policy_fallback` | 2000 |

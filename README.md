@@ -64,6 +64,10 @@ A `config` that is refused starts nothing: no server, and **no fallback to the J
 **Not measured:** nothing is measured on real phones or on the oldest supported systems, so those cells are `not accepted`; no gain is claimed. Full guide: [`docs/migration-rust-core.md`](docs/migration-rust-core.md).
 <!-- rust-only:end -->
 
+### Upgrading from 0.7.x
+
+**Breaking:** `react-native-url-polyfill` and `react-native-blob-util` are no longer peer dependencies. The library has its own URL parser and its own file system and download code, on iOS and Android. Remove them from your app if you installed them only for this library (leave them if your app uses them), then run `pod install`. **The package root no longer re-exports `react-native-blob-util`:** an app that imported its names (`ReactNativeBlobUtil`, `fs`, `Encoding`, `FetchBlobResponse`, ...) from `react-native-cache-video` must install `react-native-blob-util` itself and import them from it. Caches written by earlier versions are still found: the cache folders are the same.
+
 ## Requirements
 
 **Supported architecture:** New Architecture only (React Native >= 0.76, bridgeless). The old bridge architecture is not supported; use v0.3.x on RN < 0.76 (see [`docs/architecture.md`](docs/architecture.md)).
@@ -73,9 +77,9 @@ A `config` that is refused starts nothing: no server, and **no fallback to the J
 ## Installation
 
 ```sh
-npm install react-native-blob-util react-native-url-polyfill react-native-cache-video
+npm install react-native-cache-video
 # or
-yarn add react-native-blob-util react-native-url-polyfill react-native-cache-video
+yarn add react-native-cache-video
 ```
 
 The same build is also mirrored to [GitHub Packages](https://github.com/nguyenvanphituoc/react-native-cache-video/packages) as `@nguyenvanphituoc/react-native-cache-video`. npm is the main source; use the mirror only if you need it. GitHub Packages asks for a token with `read:packages`, even for a public package:
@@ -92,7 +96,7 @@ The library ships a **custom TurboModule**, so it does **not** run in **Expo Go*
 [Expo Dev Client](https://docs.expo.dev/develop/development-builds/introduction/) with prebuild:
 
 ```sh
-npx expo install react-native-cache-video react-native-blob-util react-native-url-polyfill react-native-video
+npx expo install react-native-cache-video react-native-video
 ```
 
 Add the config plugin to `app.json` / `app.config.js`, then `npx expo prebuild` and `npx expo run:android` (or `run:ios`):
@@ -241,6 +245,26 @@ const { key, rule, applied } = await cacheManager.explainKey(url);
 
 The rules (`dropParams`, `keepParams`, `dropHost`, `keepHost`, `replacePathPart`) are in
 [Key rules](docs/configuration.md#key-rules).
+
+### 7. Origin that needs headers (tokens, API keys)
+
+The Rust core calls the origin itself, so your `axios` configuration, interceptors and native HTTP client settings do not apply to it. To send a header to an origin, give **`origin.headers`**: rules by host, applied in order (a later rule wins for the same header name):
+
+```ts
+<CacheManagerProvider
+  config={{
+    origin: {
+      headers: [
+        { host: 'cdn.example.com', headers: { Authorization: `Bearer ${token}` } },
+        { host: '*.example.com', headers: { 'X-Api-Key': key } }, // every name under it, not example.com
+      ],
+    },
+  }}
+>
+```
+
+Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again; `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
+**Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too. Not available with `legacyJsProxy`.
 
 ## Documentation
 

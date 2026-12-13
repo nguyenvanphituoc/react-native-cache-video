@@ -17,6 +17,7 @@ const methods = {
     return {
       log: s.rustLog,
       keyRules: s.rustKeyRules,
+      originHeaders: s.rustOriginHeaders,
       prefetch: s.rustPrefetchSettings,
       prefetched: s.rustPrefetchedAddresses,
       evictionTimeoutMs: s.rustEvictionTimeoutMs,
@@ -113,9 +114,11 @@ const methods = {
   },
   __setDownloadResponse(response) {
     s.downloadBehavior = { kind: 'resolve', value: response };
+    s.downloadKnobSet = true;
   },
   __setDownloadError(error) {
     s.downloadBehavior = { kind: 'reject', error };
+    s.downloadKnobSet = true;
   },
 };
 

@@ -1,55 +1,51 @@
-import { Platform } from 'react-native';
-import RNFetchBlob from 'react-native-blob-util';
-
-import type {
-  FetchBlobResponse,
-  StatefulPromise,
-} from 'react-native-blob-util';
-
+import type { DownloadResponse, StatefulPromise } from '../types/transport';
 import type {
   SessionTaskInterface,
   SessionTaskOptionsType,
 } from '../types/type';
-import { KEY_PREFIX } from '../Utils/constants';
+import { FileSystemManager } from './fileSystem';
 import { CacheVideoHttpProxy } from './nativeProxy';
 
-export * from 'react-native-blob-util';
-
-// TASK-005 (UC-StreamAndroidDownload/UC-CancelAndroidDownload,
-// [[contracts/android-download-transport.contract#Method-downloadToFile]]):
+// Every download goes through the native `downloadToFile` (OkHttp/Okio on
+// Android, NSURLSession on iOS), which streams the body to a file. Before 0.8
+// iOS used react-native-blob-util, and Android used it for in-memory bodies.
+//
 // requestId uniqueness mirrors Server.kt's own NanoHTTPD `requestId`
-// convention (`"$millis:$rand"`, android/.../httpServer/Server.kt) — same
-// key-space idea, cheap collision-avoidance for concurrent calls without a
-// new dependency.
-function generateAndroidRequestId(): string {
+// convention (`"$millis:$rand"`): cheap collision-avoidance for concurrent
+// calls without a new dependency.
+function generateRequestId(): string {
   return `${Date.now()}:${Math.floor(Math.random() * 1_000_000)}`;
 }
 
-// TASK-005: adapts the native downloadToFile result ({status, headers,
-// contentLength, contentRange} JSON string) into the SAME
-// StatefulPromise<FetchBlobResponse> shape every existing dataTask caller
-// already depends on — contentLengthOf/contentRangeOf (verifiedWrite.ts)
-// read `.respInfo.headers` unchanged (discovered-seed.md item 3), callers
-// read `.respInfo.status`. No caller in this codebase invokes
-// FetchBlobResponse's blob()/text()/json()/base64()/readFile()/readStream()/
-// info()/session()/flush() on a dataTask result (grepped repo-wide), so
-// those are intentionally left unimplemented rather than faked.
-function toAndroidFetchBlobResponse(
+// A body wanted in memory (a playlist) is downloaded to this file, read as
+// base64 and deleted. It sits in the cache folder, outside the library's own
+// bucket, so no sweep or eviction counts it.
+function memoryPathFor(requestId: string): string {
+  const name = requestId.replace(/[^0-9a-z]/gi, '-');
+  return `${FileSystemManager.shared.getBucketFolder()}rncv-mem-${name}`;
+}
+
+// Adapts the native downloadToFile result ({status, headers, contentLength,
+// contentRange} JSON string) into the shape every dataTask caller reads:
+// `.respInfo.status`, `.respInfo.headers` (contentLengthOf/contentRangeOf scan
+// them case-insensitively) and, for an in-memory body, `.data` as base64.
+function toResponse(
   raw: string,
-  path: string,
-  requestId: string
-): FetchBlobResponse {
+  requestId: string,
+  path: string | undefined,
+  body?: string
+): DownloadResponse {
   const parsed = JSON.parse(raw) as {
     status: number;
     headers: Record<string, string>;
   };
   return {
     taskId: requestId,
-    type: 'path',
-    data: path,
+    type: path ? 'path' : 'base64',
+    data: path ?? body ?? '',
     path: () => path,
     respInfo: { status: parsed.status, headers: parsed.headers },
-  } as unknown as FetchBlobResponse;
+  };
 }
 
 // TASK-012 (D3/isBusy, [[domain-model#Repository-Interfaces]]): the
@@ -79,7 +75,7 @@ export class SimpleSessionProvider implements PrefetchAwareSessionTask {
   // current caching m3u8 playlist
   // any are session task object
   private downloadingList: {
-    [key in string]?: StatefulPromise<FetchBlobResponse>;
+    [key in string]?: StatefulPromise<DownloadResponse>;
   } = {};
   // TASK-012: URLs currently in-flight because of a PREFETCH-tagged call
   // (see markPrefetch) — excluded from isBusy()'s reckoning.
@@ -99,31 +95,40 @@ export class SimpleSessionProvider implements PrefetchAwareSessionTask {
     );
   };
 
-  // TASK-005: Android's {fileCache:true, path} branch of dataTask — streams
-  // via the native TurboModule (OkHttp/Okio) instead of RNFetchBlob, whose
-  // stream-to-file path truncates at 8192 bytes on Android (BUG-17,
-  // verifiedWrite.ts writeTemp comment). `.cancel()` maps to native
-  // `cancelDownload(requestId)` (UC-CancelAndroidDownload); the underlying
+  // `.cancel()` maps to native `cancelDownload(requestId)`; the underlying
   // `downloadToFile` promise rejects once native processes the cancel, so
-  // `task` rejects on its own — no manual reject needed here.
-  private androidDataTask = (
+  // `task` rejects on its own — no manual reject needed here. Non-2xx origin
+  // status still RESOLVES (the status is in `respInfo`); only a transport or
+  // write failure, or a cancel, rejects.
+  private nativeDataTask = (
     url: string,
-    path: string,
-    headers?: Record<string, string>
-  ): StatefulPromise<FetchBlobResponse> => {
-    const requestId = generateAndroidRequestId();
-    const task = CacheVideoHttpProxy.downloadToFile(
-      url,
-      JSON.stringify(headers ?? {}),
-      path,
-      requestId
-    ).then((raw) =>
-      toAndroidFetchBlobResponse(raw, path, requestId)
-    ) as StatefulPromise<FetchBlobResponse>;
+    options: SessionTaskOptionsType
+  ): StatefulPromise<DownloadResponse> => {
+    const requestId = generateRequestId();
+    const toDisk = Boolean(options.fileCache && options.path);
+    const path = toDisk ? options.path! : memoryPathFor(requestId);
 
-    task.cancel = (
-      cb?: (reason: any) => void
-    ): StatefulPromise<FetchBlobResponse> => {
+    const task = (async () => {
+      try {
+        const raw = await CacheVideoHttpProxy.downloadToFile(
+          url,
+          JSON.stringify(options.headers ?? {}),
+          path,
+          requestId
+        );
+        if (toDisk) {
+          return toResponse(raw, requestId, path);
+        }
+        const body = await FileSystemManager.shared.read(path, 'base64');
+        return toResponse(raw, requestId, undefined, body);
+      } finally {
+        if (!toDisk) {
+          FileSystemManager.shared.unlinkFile(path).catch(() => {});
+        }
+      }
+    })() as StatefulPromise<DownloadResponse>;
+
+    task.cancel = (cb?: (reason: any) => void) => {
       CacheVideoHttpProxy.cancelDownload(requestId).then(
         () => cb && cb(undefined)
       );
@@ -137,17 +142,8 @@ export class SimpleSessionProvider implements PrefetchAwareSessionTask {
     url: string,
     options: SessionTaskOptionsType,
     callback?: (data: any, res: any, error?: Error) => void
-  ): StatefulPromise<FetchBlobResponse> => {
-    const downloadTask =
-      Platform.OS === 'android' && options.fileCache && options.path
-        ? this.androidDataTask(url, options.path, options.headers)
-        : RNFetchBlob.config({
-            session: KEY_PREFIX,
-            ...options,
-          }).fetch('GET', url, {
-            'RNFB-Response': 'base64',
-            ...options.headers,
-          });
+  ): StatefulPromise<DownloadResponse> => {
+    const downloadTask = this.nativeDataTask(url, options);
     // mark it as downloading
     this.downloadingList[url] = downloadTask;
     // listen response download

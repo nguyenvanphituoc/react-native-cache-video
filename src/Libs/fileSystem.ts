@@ -1,10 +1,33 @@
-import RNFetchBlob from 'react-native-blob-util';
 import { getExtensionIfNeed } from '../Utils/util';
+import type { Encoding, FileStat } from '../types/transport';
+import { CacheVideoHttpProxy } from './nativeProxy';
 
-import type { Encoding } from 'react-native-blob-util';
+// The native file system of this library (spec: NativeCacheVideoHttpProxy.ts).
+// Before 0.8 it was react-native-blob-util; the folders are the same two, so a
+// cache written by an earlier version is found where it was left.
+let nativeDirs: { cache: string; document: string } | undefined;
 
-// RNFS
-const FSManager = RNFetchBlob.fs;
+function dirs() {
+  return (nativeDirs ??= JSON.parse(CacheVideoHttpProxy.fsDirs()));
+}
+
+const FSManager = {
+  get dirs() {
+    return { CacheDir: dirs().cache, DocumentDir: dirs().document };
+  },
+  mkdir: (path: string) => CacheVideoHttpProxy.fsMkdir(path),
+  unlink: (path: string) => CacheVideoHttpProxy.fsRemove(path),
+  mv: (from: string, to: string) => CacheVideoHttpProxy.fsMove(from, to),
+  cp: (from: string, to: string) => CacheVideoHttpProxy.fsCopy(from, to),
+  readFile: (path: string, encoding: Encoding) =>
+    CacheVideoHttpProxy.fsRead(path, encoding),
+  writeFile: (path: string, content: string, encoding: Encoding) =>
+    CacheVideoHttpProxy.fsWrite(path, content, encoding),
+  stat: async (path: string): Promise<FileStat> =>
+    JSON.parse(await CacheVideoHttpProxy.fsStat(path)),
+  lstat: async (path: string): Promise<FileStat[]> =>
+    JSON.parse(await CacheVideoHttpProxy.fsList(path)),
+};
 //
 export enum FileBucket {
   cache = 'react-native-cache-video/',
@@ -92,11 +115,9 @@ export class FileSystemManager {
   }
 
   async configuration() {
-    this.forEachBucket(async (directory) => {
-      const existed = await FSManager.exists(directory);
-      if (!existed) {
-        return FSManager.mkdir(directory);
-      }
+    // fsMkdir resolves when the folder is already there
+    this.forEachBucket((directory) => {
+      FSManager.mkdir(directory).catch(() => {});
     });
   }
 
@@ -134,26 +155,14 @@ export class FileSystemManager {
     return fromPath;
   }
 
-  // Atomic promote: `fs.mv` is a rename when source and destination share a
-  // directory — unlike `copyfile` (cp + unlink), a crash mid-call can never
-  // leave a half-written file at the destination.
-  //
-  // BUG-6 (device smoke, 2026-07-26): on real iOS, `fs.mv` FAILS when
-  // `toPath` already exists — any re-ingest of an already-cached
-  // playlist/segment/asset (e.g. a second playback session) hits this on
-  // every promote and the whole session 500s. Callers that need
-  // eviction-safety (verifyAndPromote's generation check) already gate the
-  // call to moveFile on that check BEFORE ever reaching here, so by the
-  // time we get here this promote is authorized to replace whatever is at
-  // `toPath` — clear it first (a missing destination, the common first-
-  // promote case, is not an error) so the rename can proceed.
+  // Atomic promote: `fsMove` is one rename, so — unlike `copyfile` (cp +
+  // unlink) — a crash mid-call can never leave a half-written file at the
+  // destination. It replaces what is at `toPath`: a re-ingest of an already
+  // cached playlist/segment/asset promotes over the old file (BUG-6, where
+  // blob-util's mv failed on an existing destination, cannot happen here).
+  // Callers that need eviction-safety (verifyAndPromote's generation check)
+  // gate the call on that check BEFORE reaching here.
   async moveFile(fromPath: string, toPath: string): Promise<void> {
-    try {
-      await FSManager.unlink(toPath);
-    } catch (error) {
-      // destination didn't exist — expected on the common (first-promote)
-      // path, not an error.
-    }
     await FSManager.mv(fromPath, toPath);
   }
 
@@ -168,7 +177,7 @@ export class FileSystemManager {
       const stat = await FSManager.stat(fromUrl);
       return stat;
     }
-    return {} as Awaited<ReturnType<typeof FSManager.stat>>;
+    return {} as FileStat;
   }
 
   async getStatisticList(directory?: string) {
@@ -176,7 +185,7 @@ export class FileSystemManager {
       const lstat = await FSManager.lstat(directory);
       return lstat;
     }
-    return [] as Awaited<ReturnType<typeof FSManager.lstat>>;
+    return [] as FileStat[];
   }
 
   // TASK-004 (AssetRegistryRepository#sweepOrphans): one-time, PREFIX-SCOPED
@@ -198,7 +207,7 @@ export class FileSystemManager {
       if (file.type !== 'file') {
         continue;
       }
-      const size = parseInt(file.size as unknown as string, 10) || 0;
+      const size = Number(file.size) || 0;
       try {
         await this.unlinkFile(file.path);
         swept.push(file.path);

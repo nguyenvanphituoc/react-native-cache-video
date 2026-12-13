@@ -2,7 +2,7 @@
 
 use super::indexing::error_json;
 use super::serving::running;
-use crate::{cache_name, index, keyrules, log, prefetch, registry, server};
+use crate::{cache_name, index, keyrules, log, originheaders, prefetch, registry, server};
 
 /// Sets the level (`off`, `error`, `warn`, `info`, `debug`) and the size of the
 /// event ring polled by the app. `{"code":0}` or a refusal naming the field.
@@ -77,6 +77,17 @@ pub(crate) fn prefetch_status() -> String {
 /// previous rules stay.
 pub(crate) fn key_rules_set(rules: &str) -> String {
     std::panic::catch_unwind(|| match keyrules::set_json(rules) {
+        Ok(count) => format!("{{\"code\":0,\"rules\":{count}}}"),
+        Err(error) => error.json(),
+    })
+    .unwrap_or_else(|_| error_json(index::IndexError::BadArgument))
+}
+
+/// Puts the origin header rules (a JSON array) in force: `{"code":0,"rules":N}`,
+/// or `{"code":-7,"error":"bad-config","field":…,"reason":…}` and the previous
+/// rules stay.
+pub(crate) fn origin_headers_set(rules: &str) -> String {
+    std::panic::catch_unwind(|| match originheaders::set_json(rules) {
         Ok(count) => format!("{{\"code\":0,\"rules\":{count}}}"),
         Err(error) => error.json(),
     })

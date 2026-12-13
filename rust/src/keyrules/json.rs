@@ -2,7 +2,7 @@
 
 /// What the rule files hold, for the check of a value that is not trusted.
 #[derive(Debug)]
-pub(super) enum Json {
+pub(crate) enum Json {
     Null,
     Bool,
     Num,
@@ -13,7 +13,7 @@ pub(super) enum Json {
 
 impl Json {
     /// The value of the whole text; `None` when it is not JSON or has more.
-    pub(super) fn parse(text: &str) -> Option<Json> {
+    pub(crate) fn parse(text: &str) -> Option<Json> {
         let mut reader = Reader {
             text: text.as_bytes(),
             at: 0,

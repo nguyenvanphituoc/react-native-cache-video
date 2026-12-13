@@ -1,3 +1,5 @@
+import type { DownloadResponse, StatefulPromise } from './transport';
+
 //
 export interface RequestInterface {
   requestId: string;
@@ -126,7 +128,7 @@ export interface SessionTaskInterface {
     url: string,
     options: SessionTaskOptionsType,
     callback?: (data: any, res: any, error?: Error) => void
-  ) => StatefulPromise<FetchBlobResponse>;
+  ) => StatefulPromise<DownloadResponse>;
   cancelTask: (url: string) => void;
   cancelAllTask: () => void;
 }
@@ -143,6 +145,11 @@ export type CoreErrorCode =
   | 'NOT_CONFIGURED'
   | 'INVALID_ARGUMENT'
   | 'CORE_REFUSED';
+
+export interface CoreOriginHeaderRule {
+  host: string;
+  headers: { [name: string]: string };
+}
 
 export type CoreKeyRule =
   | { rule: 'dropParams' | 'keepParams'; params: string[] }
@@ -217,6 +224,22 @@ export interface CoreConfig {
     runInBackground?: boolean;
   };
   keyRules?: CoreKeyRule[];
+  /** What the core sends to origin servers. Rust core only. */
+  origin?: {
+    /**
+     * Headers by host, applied in the order written; a later rule wins for the
+     * same header name. Nothing is sent to a host no rule names. `host` is a
+     * name written in full (`cdn.example.com`) or `*.` and a name for every name
+     * under it (`*.example.com`, not `example.com` itself). A header the core
+     * sets itself (`Range`, `Host`, `Content-Length`, `Connection`,
+     * `Accept-Encoding`, ...) is refused. At most 100 rules of 1 to 32 headers.
+     * A later `configure` replaces the list; `[]` removes it.
+     *
+     * Redirects are followed by the core, and the rules are read again for the
+     * host of each hop: a header is sent only to a host a rule names.
+     */
+    headers?: CoreOriginHeaderRule[];
+  };
   logging?: {
     /** default `off` */
     level?: CoreLogLevel;

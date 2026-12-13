@@ -96,7 +96,7 @@ No folder is moved. Layers are assigned to what exists:
   4. no circular imports
   Prove it works by adding a forbidden import and seeing `lint` fail.
 - `DEP-03` (core free of frameworks) → core does not import `react`, `react-native` or native libraries.
-- `DEP-05` (plain data across boundaries) → native and `react-native-blob-util` objects stay inside
+- `DEP-05` (plain data across boundaries) → native objects stay inside
   `src/Libs/`.
 - `DEP-06` (one public entry point) → consumers import only from the package root.
 - `COM-03` (events named for what happened) → event names are public API (`LIBRARY-01`).
@@ -367,7 +367,6 @@ Remove a row once it is fixed.
 | `IOC-03`, `IOC-08` | `useProxyCacheProvider.tsx` builds a `CacheManager` on every render, which stops the running server |
 | `OBS-04` | server state stays `ready` after that stop |
 | `LIBRARY-06` | `example/` Android Release blocks `127.0.0.1`; `README.md` documents the permission for Expo only |
-| `VER-MOB-05` | both host apps crash at launch on the newest iOS (no scene life cycle) |
 | `LIBRARY-07` | the package ships `src/__mock__/` and `usePrefetch.test` files |
 | `DEP-01` | application code imports `src/Libs/` directly; interfaces are only partly in place |
 | `DEP-04`, `LIBRARY-01` | no boundary check and no API report |

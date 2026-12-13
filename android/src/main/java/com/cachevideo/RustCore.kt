@@ -86,5 +86,7 @@ internal object RustCore {
 
   external fun keyRules(rules: String): String?
 
+  external fun originHeaders(rules: String): String?
+
   external fun explainKey(address: String): String?
 }

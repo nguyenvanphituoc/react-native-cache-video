@@ -1,6 +1,6 @@
 {
   "name": "react-native-cache-video",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "support cache video type mp4, mov, hls for cdn-preload-cached video in scrollview, flatlist",
   "main": "lib/commonjs/index",
   "module": "lib/module/index",
@@ -81,18 +81,14 @@
     "prettier": "^2.0.5",
     "react": "18.3.1",
     "react-native": "0.76.9",
-    "react-native-blob-util": "^0.24.10",
     "react-native-builder-bob": "^0.30.3",
-    "react-native-url-polyfill": "^2.0.0",
     "release-it": "^15.0.0",
     "turbo": "^1.10.7",
     "typescript": "^5.0.2"
   },
   "peerDependencies": {
     "react": "*",
-    "react-native": "*",
-    "react-native-blob-util": "*",
-    "react-native-url-polyfill": "*"
+    "react-native": "*"
   },
   "peerDependenciesMeta": {
     "@expo/config-plugins": {
@@ -115,11 +111,8 @@
     "setupFiles": [
       "<rootDir>/jest.setup.js"
     ],
-    "moduleNameMapper": {
-      "^react-native-blob-util$": "<rootDir>/src/__mock__/react-native-blob-util.js"
-    },
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-url-polyfill)/)"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?)/)"
     ],
     "modulePathIgnorePatterns": [
       "<rootDir>/example/node_modules",

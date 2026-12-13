@@ -13,9 +13,7 @@
     "expo": "54.0.36",
     "react": "19.1.0",
     "react-native": "0.81.4",
-    "react-native-blob-util": "^0.24.10",
     "react-native-cache-video": "*",
-    "react-native-url-polyfill": "^2.0.0",
     "react-native-video": "^6.19.2"
   },
   "devDependencies": {

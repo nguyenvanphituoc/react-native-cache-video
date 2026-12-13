@@ -41,6 +41,33 @@ export interface Spec extends TurboModule {
   // already completed, already cancelled, or never started.
   // See shapeup/android-streamed-downloads/spec/contracts/android-download-transport.contract.md#Method-cancelDownload
   cancelDownload(requestId: string): Promise<void>;
+  // File system, the same on both platforms (LIBRARY-04). A path is absolute; a
+  // leading `file://` is accepted and ignored. A failure rejects with code
+  // FS_NOT_FOUND (nothing at the path) or FS_FAILED.
+  //
+  // The two folders the library keeps files in, as JSON {"cache","document"} (no
+  // trailing slash). Synchronous: it is read once, before any file is touched.
+  fsDirs(): string;
+  // {"type":"file"|"directory","size":N,"path","filename","lastModified":ms}.
+  // Rejects FS_NOT_FOUND when nothing is there.
+  fsStat(path: string): Promise<string>;
+  // The stat objects of a folder's direct children, as a JSON array. Rejects
+  // FS_NOT_FOUND when nothing is at the path; FS_FAILED for a file or an
+  // unreadable folder.
+  fsList(path: string): Promise<string>;
+  // Creates the folder and any missing parent; resolves when it already exists.
+  fsMkdir(path: string): Promise<void>;
+  // Deletes a file, or a folder with all it holds; resolves when nothing is there.
+  fsRemove(path: string): Promise<void>;
+  // Renames `from` to `to`, replacing what is at `to`, creating its folder. One
+  // rename within a volume, so a crash never leaves half a file at `to`.
+  fsMove(from: string, to: string): Promise<void>;
+  // Copies a file to `to`, replacing what is there. Rejects FS_NOT_FOUND.
+  fsCopy(from: string, to: string): Promise<void>;
+  // The whole file as `encoding` ("base64" or "utf8"). Rejects FS_NOT_FOUND.
+  fsRead(path: string, encoding: string): Promise<string>;
+  // Writes `content` (read as `encoding`), creating the folder and replacing the file.
+  fsWrite(path: string, content: string, encoding: string): Promise<void>;
   // Starts a Rust core server that keeps nothing on 127.0.0.1:`port` (0 takes
   // any free port), replacing one of that kind, and resolves with the bound
   // port. While the caching server of `rustServe` runs, it stays and its port
@@ -144,6 +171,8 @@ export interface Spec extends TurboModule {
   rustPrefetchStatus(): Promise<string>;
   // `rules` is a JSON array of key rules; `[]` puts none in force.
   rustKeyRules(rules: string): Promise<string>;
+  // `rules` is a JSON array of {host, headers}; `[]` puts none in force.
+  rustOriginHeaders(rules: string): Promise<string>;
   rustExplainKey(address: string): Promise<string>;
 }
 
