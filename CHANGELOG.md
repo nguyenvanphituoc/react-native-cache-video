@@ -89,3 +89,88 @@ Patch release. No code change is needed in your app, unless a custom `urlKeyExtr
 Videos cached under an unsafe custom `urlKeyExtractor` key download again once after upgrading, because their file name changes. Default keys are unaffected, except for an address containing `%25` followed by two hex digits, which downloads again once. For addresses with escapes, the proxy now gives a custom `urlKeyExtractor` the original address, as pre-caching already did, so those may download again once too.
 
 A custom `urlKeyExtractor` must return a non-empty string for every URL the proxy serves, including HLS segments. If it throws or returns anything else, the proxy now answers 400 and that video does not play; 0.5.1 still played it. For URLs your rule does not cover, return a value that is unique to the URL, such as the URL itself.
+
+## 0.5.0
+
+HLS cache policy, signed-URL caching, list pre-caching, evict-cancel.
+
+- **HLS caching for dynamic URLs (CloudFront):** cache identity now strips known signing params
+  before hashing (`Expires`, `Signature`, `Key-Pair-Id`, `Policy`, `token`, `X-Amz-*`), folds in
+  the **host** (a prior collision risk — only the path used to be hashed), and falls back to the
+  original URL if the URL is malformed. Re-signed URLs hit the cache instead of re-downloading.
+  Not user-configurable in this release.
+- **Cache policy for HLS:** the registry groups an HLS asset (playlist + its segments) into one
+  entry with byte totals; `LFUSizePolicy` accounts and evicts whole assets, so segment growth is
+  bounded. Segments warmed by the prefetcher are now registered under their owner, so they count
+  toward the policy and are cleaned up on evict (previously they were invisible to accounting and
+  leaked on eviction). Cached playlists also serve as an offline fallback, rewritten with the live
+  proxy port at serve time.
+- **Cancel on evict/remove:** in-use assets are pin-refcounted against eviction; a generation guard
+  prevents an evicted/removed asset's in-flight download from resurrecting it;
+  `removeCachedVideo`/`clearCache` cancel in-flight downloads; all writes go through a verified
+  temp→check→promote path; proxy requests always terminate with a response.
+- **Origin errors are never cached:** a non-2xx origin response is rejected before promotion and
+  its real status is passed through, instead of a 4xx/5xx body being stored as media and later
+  served as if it were video.
+- **Proxy robustness:** every response body crossing the native bridge is base64-encoded, so a
+  plain-text error body can no longer make Android's strict decoder throw and hang the request;
+  and the request listener is now a single subscription with an in-flight start guard, so a
+  double `enableBridgeServer` can no longer double-dispatch every request.
+- **Pre-caching for lists:** `CacheManager.setActiveWindow(urls, currentIndex, opts)` +
+  `usePrefetch()` — distance-sorted sliding-window prefetch (`ahead` / `behind` / `segmentCount`),
+  HLS items warm the playlist plus the first N segments, items leaving the window are cancelled,
+  and prefetch never competes with active playback. Reference wiring in `example/` (`VideoList`).
+- **Master-playlist support in prefetch:** a master playlist's renditions are no longer mistaken
+  for media segments — prefetch descends one level into the lowest-bandwidth variant and warms
+  its real `.ts` segments. See [Master playlists](docs/hls-and-ranges.md#master-playlists).
+- **Fixed: the proxy served base64 TEXT instead of media.** `Response.send` base64-encodes for the
+  native bridge, but media read off disk and playlists from `reverseProxyPlaylist` are *already*
+  base64 — so they were encoded twice and every player received text. Bodies that are already
+  encoded now go through `sendRaw`. This passed the entire jest suite (double-encoded base64 is
+  still valid base64) and was found by curling the running proxy on a simulator.
+- **Fixed: a malformed `__hls_origin_url` hung the request forever.** `getOriginURL` threw
+  `URIError` on a raw `%`, and a non-URL value reached `react-native-blob-util`, whose promise
+  never settled — so no response was ever sent and the player waited indefinitely. Both now answer
+  `400 Bad Request` immediately.
+- **Byte-range restored, and the native bridge grew a response-header channel.** `Range` is
+  forwarded to origin, the ranged variant is cached at its own suffixed path, and the origin's
+  `206` + `Content-Range` reach the player. **Native change:** `respond` gained an optional fifth
+  `headersJson` argument (`respond(requestId, code, type, body, headersJson?)`) on both platforms
+  — a rebuild is required, and any fork that reimplements the TurboModule must add the parameter.
+  See [Byte-range status](docs/hls-and-ranges.md#byte-range-status) for the one remaining gap.
+- **Android proxy can no longer hang on a malformed response.** `Server.respond` previously logged
+  and returned when it could not build a response, leaving `serve()` spinning forever on its
+  unbounded wait; it now always stores a response, synthesizing a `500` on failure.
+- **Upgrade note (soft breaks):** the persisted cache registry is versioned; a pre-0.5.0 registry
+  is discarded on first load and orphaned `react-native-cache-video-*` files are swept (one-time
+  re-download). Custom `MemoryCachePolicyInterface` / `MemoryCacheDelegate` implementations now
+  receive `CacheEntry` values (helpers exported) and the registry `export()` shape changed. The
+  documented public API (`useAsyncCache`, `CacheManagerProvider`, policies,
+  `preCacheFor` / `preCacheForList`) is unchanged.
+
+## 0.4.0
+
+New Architecture migration (breaking).
+
+- **Breaking:** drops old-bridge support entirely; requires RN >= 0.76 with the New Architecture (bridgeless) enabled
+- Android rewritten in Kotlin (`CacheVideoHttpProxyModule`, `BaseReactPackage`, `Server`), extending the codegen-generated `NativeCacheVideoHttpProxySpec`; events now use `ReactContext.emitDeviceEvent`
+- iOS emits events via `RCTCallableJSModules` (bridgeless-safe; the old `bridge.eventDispatcher` path silently dropped events under bridgeless), fixes the generated JSI class name, and removes a `dispatch_sync` deadlock hazard in `start`
+- Fixed `respond` requestId type in the TurboModule spec (`number` → `string`, matching the actual runtime value); `respond` tolerates a null content-type from HTTP/2 origins
+- Removed the leftover `multiply` example method everywhere
+- Tooling: AGP 8 / Kotlin 1.9 / JDK 17 / minSdk 24; builder-bob 0.30; podspec collapsed to the modern `install_modules_dependencies` form
+- Example app upgraded to RN 0.76 with `newArchEnabled=true`, Flipper removed, react-native-video v6
+
+## Example app: RN 0.81.6 for Xcode 26.4
+
+Toolchain only; the library floor stays 0.76.
+
+The bundled `example/` was bumped from RN 0.76.9 → **0.81.6** so it compiles and runs on **Xcode 26.4 (iOS 26 SDK)**. This does **not** change the library's own minimum (still RN 0.76). Verified building on Xcode 26.4 (iOS) and Gradle 8.14.1 / AGP 8.11 / SDK 36 (Android). Changes, all confined to `example/` plus the library's Android gradle defaults:
+
+- `example/package.json`: RN **0.81.6**, React **19.1.4**, `@react-native-community/cli` **20.2.0**, `@react-native/*` **0.81.6**, `react-native-video` **6.19.2**, Node engine **>= 20.19.4**
+- Android: SDK/target **36**, buildTools **36**, NDK **27.1.12297006**, Kotlin **2.1.20**, AGP **8.11.0**, Gradle wrapper **8.14.1**, JSC → `io.github.react-native-community:jsc-android`, `edgeToEdgeEnabled=false`
+- Library Android gradle defaults aligned to the same Kotlin/AGP/SDK (minSdk unchanged at 24)
+- `example/metro.config.js` rewritten to use `react-native-builder-bob/metro-config`'s `getConfig` — Metro 0.83 (RN 0.81) removed the `metro-config/src/defaults/exclusionList` subpath and the `blacklistRE` option the old hand-rolled config relied on. Run Metro with `--reset-cache` once after the bump.
+- **Xcode 26 iOS build workarounds** (in `example/ios/Podfile` `post_install`, applied to pod **and** app targets — RN 0.81 still bundles fmt 11.0.2 + Folly 2024.11.18):
+  - `FMT_USE_CONSTEVAL=0` — clang ≥ 20 rejects fmt 11.0's `consteval` format checks (+ source patch of `fmt/base.h`)
+  - `FOLLY_CFG_NO_COROUTINES=1` — C++20 coroutines make RCT-Folly `Expected.h` include the unvended `folly/coro/Coroutine.h`
+  - `FOLLY_HAVE_CLOCK_GETTIME=1` — the iOS 26 SDK now declares `clockid_t`, which Folly's `portability/Time.h` otherwise redefines

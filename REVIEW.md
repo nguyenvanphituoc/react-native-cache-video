@@ -2,7 +2,8 @@
 
 Guidance for automated code review (Claude Code Review) on this repository — a React
 Native library (`react-native-cache-video`) shipping TypeScript + iOS (ObjC++) +
-Android (Kotlin), New Architecture (TurboModule) only, with a Rust core as the default engine.
+Android (Kotlin), with a Rust core as the default engine. Supported architecture: New Architecture only
+(React Native >= 0.76, bridgeless); the old bridge architecture is not supported (see `docs/architecture.md`).
 
 ## Important (report these)
 

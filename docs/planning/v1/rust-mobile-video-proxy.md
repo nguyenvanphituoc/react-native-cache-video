@@ -1,6 +1,6 @@
 ---
 id: "2026-12-06-rust-mobile-video-proxy"
-title: "Rust proxy server trên iOS và Android — thay server của react-native-cache-video"
+title: "A Rust proxy server on iOS and Android — replacing the server of react-native-cache-video"
 date: 2026-12-06
 type: knowledge
 status: accepted
@@ -18,63 +18,63 @@ related:
   - "[[ios-swift-development]]"
 ---
 
-# Rust proxy server trên iOS và Android — thay server của react-native-cache-video
+# A Rust proxy server on iOS and Android — replacing the server of react-native-cache-video
 
-> Nghiên cứu ngày 2026-12-06 cho repo [nguyenvanphituoc/react-native-cache-video](https://github.com/nguyenvanphituoc/react-native-cache-video) (bản 0.5.1, commit `b0067d0`, 2026-08-22).
-> Nguồn được tách thành ba nhóm ở mục 9: **(R)** đã đọc trong mã nguồn repo, **(W)** tra trên web, **(K)** kiến thức sẵn có, chưa kiểm chứng.
+> Research dated 2026-12-06 for the repo [nguyenvanphituoc/react-native-cache-video](https://github.com/nguyenvanphituoc/react-native-cache-video) (version 0.5.1, commit `b0067d0`, 2026-08-22).
+> Sources are split into three groups in section 9: **(R)** read in the repo source, **(W)** looked up on the web, **(K)** existing knowledge, unverified.
 
-> **Quyết định (2026-12-07): chọn Rust làm lõi chung lâu dài** cho proxy cache trên cả iOS và Android. Các phương án khác đã cân nhắc và lý do không chọn: Phụ lục A. Vai trò và giới hạn của TurboModule trong thiết kế: Phụ lục B.
+> **Decision (2026-12-07): Rust is chosen as the long-term shared core** for the cache proxy on both iOS and Android. The other options that were considered and why they were not chosen: Appendix A. The role and limits of the TurboModule in the design: Appendix B.
 
 ---
 
-## 1. Kết luận ngắn
+## 1. Short conclusion
 
-- Server hiện tại chỉ là **vỏ HTTP**: mọi request được đẩy sang JavaScript; JavaScript tải origin, ghi cache, sửa playlist HLS, rồi trả **toàn bộ body dạng base64** về native qua `respond()`. **(R)**
-- Vì vậy chỉ thay NanoHTTPD/GCDWebServer bằng Rust mà giữ nguyên cách `respond()` thì **gần như không được gì**: cái tốn kém là vòng base64 qua bridge, không phải bản thân server.
-- Rust chỉ đáng làm khi **chuyển cả "data plane" sang Rust**: Rust nhận request, đọc cache từ đĩa, tải origin dạng stream, vừa ghi đĩa vừa trả cho player, sửa playlist, xử lý Range/206. JavaScript giữ vai trò **control plane** (bật/tắt, chính sách cache, sự kiện).
-- Lợi ích chính: một mã nguồn cho cả hai nền tảng, bộ nhớ ổn định (không giữ cả segment trong JS heap), độ trễ thấp hơn, sửa được các lỗi thiết kế ở mục 3.
-- **Đã chọn Rust** làm lõi chung lâu dài (Phụ lục A). Làm theo **giai đoạn** (mục 8), tích hợp bằng TurboModule mỏng gọi Rust qua C ABI/JNI, giữ nguyên public API của thư viện.
-- Giai đoạn 0 (sửa nhanh bằng Kotlin/ObjC, không cần Rust) vẫn làm trước, vì lỗi lắng nghe trên mọi giao diện mạng là lỗi bảo mật cần đóng ngay.
+- The current server is only an **HTTP shell**: every request is pushed to JavaScript; JavaScript downloads from the origin, writes the cache, rewrites the HLS playlist, then sends the **whole body back as base64** to native through `respond()`. **(R)**
+- So replacing NanoHTTPD/GCDWebServer with Rust while keeping the `respond()` approach would **gain almost nothing**: the expensive part is the base64 round trip across the bridge, not the server itself.
+- Rust is worth it only if the **whole "data plane" moves to Rust**: Rust receives the request, reads the cache from disk, downloads from the origin as a stream, writes to disk while serving the player, rewrites the playlist, and handles Range/206. JavaScript keeps the **control plane** role (start/stop, cache policy, events).
+- Main benefits: one source for both platforms, steady memory (no whole segments in the JS heap), lower latency, and fixes for the design flaws in section 3.
+- **Rust is chosen** as the long-term shared core (Appendix A). Work proceeds in **phases** (section 8), integrated through a thin TurboModule that calls Rust over the C ABI/JNI, keeping the library's public API unchanged.
+- Phase 0 (a quick fix in Kotlin/ObjC, no Rust needed) still comes first, because listening on every network interface is a security flaw that must be closed at once.
 
-### 1.1 Rust có chạy được trên cả iOS và Android không?
+### 1.1 Does Rust run on both iOS and Android?
 
-Có.
+Yes.
 
-- Rust hỗ trợ sẵn các target `aarch64-apple-ios`, `aarch64-apple-ios-sim` (iOS) và `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` (Android). **(K)**
-- Nhiều app lớn đã dùng lõi Rust trên điện thoại: Firefox (Android và iOS), Signal (libsignal), Bitwarden, Matrix/Element (matrix-rust-sdk). **(K)**
-- Mô hình "proxy localhost viết bằng Rust trong app" đã có người làm: `xue_hua_video_cache` cho Flutter (mục 7). **(W)**
-- Đóng gói: Android dùng `cargo-ndk` build ra `.so`; iOS build ra `.xcframework`. Kotlin và ObjC++ gọi vào bình thường.
+- Rust supports the targets `aarch64-apple-ios`, `aarch64-apple-ios-sim` (iOS) and `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` (Android) out of the box. **(K)**
+- Many large apps already use a Rust core on phones: Firefox (Android and iOS), Signal (libsignal), Bitwarden, Matrix/Element (matrix-rust-sdk). **(K)**
+- The "localhost proxy written in Rust inside the app" model has been built before: `xue_hua_video_cache` for Flutter (section 7). **(W)**
+- Packaging: Android uses `cargo-ndk` to build a `.so`; iOS builds an `.xcframework`. Kotlin and ObjC++ call into them as usual.
 
-### 1.2 Tốc độ có tăng đáng kể không?
+### 1.2 Is the speed-up significant?
 
-Có, nhưng lý do **không phải** "Rust nhanh hơn Kotlin/ObjC". Phần lớn thời gian là chờ mạng, ngôn ngữ nào cũng như nhau. Chỗ chậm nằm ở thiết kế hiện tại: mọi byte phải đi vòng qua JavaScript.
+Yes, but the reason is **not** "Rust is faster than Kotlin/ObjC". Most of the time is spent waiting on the network, which is the same in any language. The slow part is the current design: every byte takes a detour through JavaScript.
 
-| Tình huống | Hiện tại | Khi Rust xử lý trực tiếp |
+| Situation | Today | When Rust handles it directly |
 |---|---|---|
-| Cache miss | Player chờ **tải xong cả segment**, ghi đĩa, đọc lại thành base64, qua bridge, rồi mới nhận byte đầu tiên | Vừa tải vừa trả cho player; byte đầu tiên đến gần như cùng lúc với origin |
-| Cache hit | Đọc cả file vào JavaScript, chuỗi base64 lớn hơn ~33 %, chép qua bridge, giải mã ở native | Đọc đĩa và gửi thẳng theo từng khối, không qua JavaScript |
-| JavaScript đang bận (cuộn danh sách, render) | Request phải chờ JavaScript rảnh | Không ảnh hưởng, Rust chạy trên thread riêng |
-| Bộ nhớ | Mỗi segment nằm trọn trong bộ nhớ JavaScript, kèm vài bản sao | Bộ đệm nhỏ, cố định |
+| Cache miss | The player waits for the **whole segment to download**, be written to disk, be read back as base64, cross the bridge, and only then gets the first byte | Download and serve to the player at once; the first byte arrives almost together with the origin's |
+| Cache hit | The whole file is read into JavaScript, the base64 string is ~33 % larger, copied across the bridge, and decoded in native | Read from disk and send straight on in blocks, without touching JavaScript |
+| JavaScript is busy (scrolling a list, rendering) | The request waits until JavaScript is free | Unaffected; Rust runs on its own thread |
+| Memory | Each segment sits whole in JavaScript memory, with a few copies | A small, fixed buffer |
 
-Ví dụ ước lượng, **chưa đo**: segment 4 MB trên mạng 20 Mbps.
+An estimated example, **not measured**: a 4 MB segment on a 20 Mbps network.
 
-- Hiện tại: player chờ khoảng 1,6 giây tải xong, cộng thời gian xử lý base64, mới thấy byte đầu tiên.
-- Khi stream: thời gian chờ chỉ còn bằng độ trễ của origin, thường vài trăm mili giây.
-- Cache hit trên máy Android tầm trung: vòng base64 qua JavaScript có thể tốn hàng chục đến hàng trăm mili giây; đọc thẳng từ đĩa chỉ vài mili giây.
+- Today: the player waits about 1.6 seconds for the download, plus the base64 processing time, before it sees the first byte.
+- With streaming: the wait shrinks to the origin's latency, typically a few hundred milliseconds.
+- Cache hit on a mid-range Android phone: the base64 round trip through JavaScript can cost tens to hundreds of milliseconds; reading straight from disk takes a few milliseconds.
 
-Người dùng sẽ thấy video bắt đầu nhanh hơn, tua mượt hơn, và cuộn danh sách video ít giật hơn.
+Users will see video start faster, seek more smoothly, and scroll video lists with less jank.
 
-**Lưu ý:** viết lại phần xử lý này bằng Kotlin + Swift (không qua JavaScript) cũng nhanh gần như vậy. Rust không thắng nhờ tốc độ thuần. Lợi thế của Rust:
+**Note:** rewriting this part in Kotlin + Swift (without JavaScript) would be nearly as fast. Rust does not win on raw speed. Rust's advantages are:
 
-- Một mã nguồn cho hai nền tảng, hành vi giống nhau.
-- An toàn bộ nhớ và an toàn đa luồng: lỗi data race như ở `Server.kt` bị trình biên dịch chặn.
-- Dùng lại được cho Flutter hoặc desktop sau này.
+- One source for two platforms, with the same behaviour.
+- Memory safety and thread safety: a data race like the one in `Server.kt` is blocked by the compiler.
+- It can be reused for Flutter or desktop later.
 
-Đổi lại: thêm công dựng hệ thống build, binary nặng thêm (chưa đo), đội ngũ cần biết Rust. Số liệu thật lấy từ giai đoạn Spike (mục 8).
+In exchange: extra work to set up the build system, a heavier binary (not measured), and a team that needs to know Rust. Real numbers come from the Spike phase (section 8).
 
 ---
 
-## 2. Kiến trúc hiện tại (R)
+## 2. The current architecture (R)
 
 ```mermaid
 sequenceDiagram
@@ -82,273 +82,273 @@ sequenceDiagram
     participant N as Native server<br/>(GCDWebServer / NanoHTTPD)
     participant JS as JavaScript<br/>(ProxyCacheManager)
     participant O as Origin / CDN
-    participant D as Đĩa (blob-util)
+    participant D as Disk (blob-util)
 
     P->>N: GET 127.0.0.1:port/x.ts?__hls_origin_url=...
     N->>JS: event httpServerResponseReceived {requestId, url, headers}
-    Note over N: Android: vòng lặp Thread.sleep(10)<br/>iOS: giữ completionBlock
-    JS->>O: tải (blob-util / downloadToFile Android)
+    Note over N: Android: a Thread.sleep(10) loop<br/>iOS: holds the completionBlock
+    JS->>O: download (blob-util / Android downloadToFile)
     O-->>JS: bytes
-    JS->>D: ghi temp → verify → promote
-    JS->>D: đọc lại file dạng base64
+    JS->>D: write temp → verify → promote
+    JS->>D: read the file back as base64
     JS->>N: respond(requestId, code, type, base64Body, headersJson)
-    N-->>P: giải mã base64, trả toàn bộ body một lần
+    N-->>P: decode base64, return the whole body at once
 ```
 
-Các điểm chính:
+Key points:
 
-- Chỉ **HLS** đi qua proxy; `reverseProxyURL` trả URL gốc cho MP4 (`src/ProxyCacheManager.ts:847`). MP4 được tải trước qua `useAsyncCache`.
-- URL proxy có dạng `http://127.0.0.1:<port><path>?__hls_origin_url=<url gốc mã hóa>` (`src/Utils/util.ts:173`).
-- Playlist được sửa từng dòng: URI segment/sub-playlist được đổi thành URL proxy (`reverseProxyPlaylist`, `src/Utils/util.ts:212`).
-- Segment: tải về file tạm, xác minh kích thước, đổi tên nguyên tử, rồi **đọc lại cả file dạng base64** để gửi (`src/ProxyCacheManager.ts:1224`).
-- Chính sách cache (`LFUPolicy`, `LFUSizePolicy`), registry lưu bền, `verifiedWrite`, generation guard (`pinGenerationGuard`) đều nằm ở JavaScript.
-- Port ngẫu nhiên 49152–65535, thử lại tối đa 3 lần; khi app vào nền thì dừng server (`APP_BACKGROUNDED`).
+- Only **HLS** goes through the proxy; `reverseProxyURL` returns the original URL for MP4 (`src/ProxyCacheManager.ts:847`). MP4 is downloaded ahead through `useAsyncCache`.
+- The proxy URL has the form `http://127.0.0.1:<port><path>?__hls_origin_url=<encoded original URL>` (`src/Utils/util.ts:173`).
+- The playlist is rewritten line by line: segment and sub-playlist URIs become proxy URLs (`reverseProxyPlaylist`, `src/Utils/util.ts:212`).
+- A segment is downloaded to a temp file, size-checked, renamed atomically, and then **the whole file is read back as base64** to send (`src/ProxyCacheManager.ts:1224`).
+- Cache policy (`LFUPolicy`, `LFUSizePolicy`), the persistent registry, `verifiedWrite` and the generation guard (`pinGenerationGuard`) all live in JavaScript.
+- The port is random in 49152–65535 with up to 3 retries; the server stops when the app goes to the background (`APP_BACKGROUNDED`).
 
 ---
 
-## 3. Lỗi và giới hạn của server hiện tại (R)
+## 3. Flaws and limits of the current server (R)
 
-| # | Vấn đề | Vị trí | Hậu quả |
+| # | Problem | Location | Consequence |
 |---|---|---|---|
-| 1 | `serve()` chờ bằng vòng `Thread.sleep(10)` trên một `HashMap` thường | `android/.../httpServer/Server.kt:16`, `:56` | Data race (ghi từ thread React Native, đọc từ thread NanoHTTPD); tốn CPU; mỗi request chiếm một thread |
-| 2 | Body đi qua bridge dạng base64, nguyên khối | `src/Libs/httpProxy.ts:149`, `src/ProxyCacheManager.ts:1224` | Segment 2–10 MB nở thêm ~33 %, nằm trọn trong JS heap, rồi chép thêm lần nữa ở native; player chỉ nhận byte đầu tiên khi JS xong việc |
-| 3 | **Lắng nghe trên mọi giao diện mạng** | iOS không đặt `GCDWebServerOption_BindToLocalhost` → `INADDR_ANY` (`GCDWebServer.m:531`); Android `NanoHTTPD(port)` không truyền hostname | Máy khác cùng Wi-Fi gọi được proxy và dùng `__hls_origin_url` để bắt app tải URL bất kỳ (open proxy) |
-| 4 | Luôn quảng bá Bonjour bằng `serviceName` | `ios/CacheVideoHttpProxy.mm:109` | Dịch vụ hiện trên mạng nội bộ; có thể dính quyền Local Network của iOS 14+ (cần kiểm trên máy thật) |
-| 5 | Mọi xử lý chạy trên JS thread | toàn bộ `ProxyCacheManager` | Khi JS bận (render danh sách, cuộn) thì player chờ |
-| 6 | Hai mã nguồn native khác nhau (Kotlin + Objective-C, có kèm mã nguồn GCDWebServer) | `android/`, `ios/` | Hành vi lệch nhau, phải sửa lỗi hai lần |
+| 1 | `serve()` waits with a `Thread.sleep(10)` loop on a plain `HashMap` | `android/.../httpServer/Server.kt:16`, `:56` | Data race (written from the React Native thread, read from the NanoHTTPD thread); CPU cost; every request occupies a thread |
+| 2 | The body crosses the bridge as base64, in one piece | `src/Libs/httpProxy.ts:149`, `src/ProxyCacheManager.ts:1224` | A 2–10 MB segment grows ~33 %, sits whole in the JS heap, then is copied once more in native; the player gets its first byte only when JS finishes |
+| 3 | **Listens on every network interface** | iOS does not set `GCDWebServerOption_BindToLocalhost` → `INADDR_ANY` (`GCDWebServer.m:531`); Android `NanoHTTPD(port)` passes no hostname | Another machine on the same Wi-Fi can call the proxy and use `__hls_origin_url` to make the app fetch any URL (an open proxy) |
+| 4 | Always advertises Bonjour with a `serviceName` | `ios/CacheVideoHttpProxy.mm:109` | The service shows up on the local network; may trigger the iOS 14+ Local Network permission (needs checking on a real device) |
+| 5 | All handling runs on the JS thread | all of `ProxyCacheManager` | When JS is busy (rendering lists, scrolling) the player waits |
+| 6 | Two different native sources (Kotlin + Objective-C, with GCDWebServer source bundled) | `android/`, `ios/` | Behaviour drifts apart, and bugs must be fixed twice |
 
-Lỗi 3 và 4 nên sửa ngay cả khi không làm Rust: thêm `BindToLocalhost = YES`, bỏ Bonjour, và gọi `NanoHTTPD("127.0.0.1", port)`.
+Flaws 3 and 4 should be fixed immediately even without Rust: add `BindToLocalhost = YES`, remove Bonjour, and call `NanoHTTPD("127.0.0.1", port)`.
 
 ---
 
-## 4. Kiến trúc đề xuất
+## 4. Proposed architecture
 
 ```mermaid
 flowchart TB
-    subgraph App["Ứng dụng React Native"]
-        JS["JavaScript (control plane)<br/>CacheManagerProvider, hooks,<br/>chính sách, sự kiện"]
-        TM["TurboModule mỏng<br/>Kotlin + ObjC++"]
-        subgraph Core["Lõi Rust (librncv)"]
-            S["HTTP server<br/>hyper 1.x, chỉ 127.0.0.1"]
+    subgraph App["React Native app"]
+        JS["JavaScript (control plane)<br/>CacheManagerProvider, hooks,<br/>policy, events"]
+        TM["Thin TurboModule<br/>Kotlin + ObjC++"]
+        subgraph Core["Rust core (librncv)"]
+            S["HTTP server<br/>hyper 1.x, 127.0.0.1 only"]
             R["Router<br/>playlist | segment | MP4"]
-            C["Cache store<br/>index + file + LRU theo byte"]
-            H["HTTP client<br/>reqwest/rustls hoặc callback native"]
-            M["Bộ sửa playlist M3U8"]
+            C["Cache store<br/>index + files + LRU by bytes"]
+            H["HTTP client<br/>reqwest/rustls or native callback"]
+            M["M3U8 playlist rewriter"]
         end
     end
     P["AVPlayer / ExoPlayer"] -->|GET Range| S
     S --> R --> C
     R --> M
     C -->|miss| H --> O["Origin / CDN"]
-    H -->|stream tee: ghi đĩa + trả player| C
-    JS <-->|start/stop/config<br/>sự kiện cache| TM <-->|C ABI / JNI| Core
+    H -->|stream tee: write to disk + serve player| C
+    JS <-->|start/stop/config<br/>cache events| TM <-->|C ABI / JNI| Core
 ```
 
-### 4.1 Thành phần Rust (K)
+### 4.1 Rust components (K)
 
-| Thành phần | Lựa chọn | Ghi chú |
+| Component | Choice | Notes |
 |---|---|---|
-| Runtime | `tokio` (`rt-multi-thread`, 1–2 worker) | Chạy trên thread riêng do Rust tạo; không đụng main thread |
-| HTTP server | `hyper` 1.x + `hyper-util` | Đủ thấp để kiểm soát Range và streaming body; `axum` tiện hơn nhưng nặng hơn, không cần router phức tạp |
-| HTTP client | `reqwest` + `rustls` + `rustls-platform-verifier` | Xem mục 5.2 về đánh đổi |
-| Phân tích M3U8 | `m3u8-rs` hoặc tự viết theo dòng | Logic hiện tại trong `util.ts` đơn giản, dịch thẳng sang Rust được |
-| Cache index | file JSON/bincode, hoặc `redb`/SQLite | Ghi nguyên tử (temp → rename), như `verifiedWrite` hiện tại |
-| Log | `tracing` → `oslog` (iOS), `android_logger` | |
+| Runtime | `tokio` (`rt-multi-thread`, 1–2 workers) | Runs on a thread Rust creates itself; never touches the main thread |
+| HTTP server | `hyper` 1.x + `hyper-util` | Low-level enough to control Range and streaming bodies; `axum` is more convenient but heavier, and no complex router is needed |
+| HTTP client | `reqwest` + `rustls` + `rustls-platform-verifier` | See section 5.2 for the trade-off |
+| M3U8 parsing | `m3u8-rs` or hand-written line by line | The current logic in `util.ts` is simple and translates straight to Rust |
+| Cache index | a JSON/bincode file, or `redb`/SQLite | Atomic writes (temp → rename), like today's `verifiedWrite` |
+| Logging | `tracing` → `oslog` (iOS), `android_logger` | |
 
-### 4.2 Hành vi cần giữ nguyên
+### 4.2 Behaviour to preserve
 
-- Định dạng URL proxy và tham số `__hls_origin_url`.
-- Dừng khi vào nền, chạy lại khi về foreground; Apple khuyến nghị đóng socket lắng nghe khi app bị treo và mở lại khi quay về (TN2277) **(W)**. Server Rust phải dừng sạch và bind lại được ngay (`SO_REUSEADDR`).
-- Cổng ngẫu nhiên và thử lại 3 lần; `start()` trả về cổng đã bind.
-- Lỗi luôn kết thúc bằng một response (400/500), không bao giờ treo request.
-- Playlist lưu trên đĩa ở dạng **gốc**; bản sửa tạo lúc trả, vì cổng thay đổi giữa các lần chạy.
-- Range: trả 206 + `Content-Range` đúng; chuyển tiếp `Range` lên origin khi cache miss.
+- The proxy URL format and the `__hls_origin_url` parameter.
+- Stop on background, run again on foreground; Apple recommends closing the listening socket when the app is suspended and reopening it on return (TN2277) **(W)**. The Rust server must stop cleanly and be able to bind again at once (`SO_REUSEADDR`).
+- A random port with 3 retries; `start()` returns the bound port.
+- An error always ends in a response (400/500), and a request is never left hanging.
+- The playlist is stored on disk in its **original** form; the rewritten copy is made when it is served, because the port changes between runs.
+- Range: return 206 + a correct `Content-Range`; forward `Range` to the origin on a cache miss.
 
-### 4.3 Luồng segment khi cache miss (tee streaming)
+### 4.3 Segment flow on a cache miss (tee streaming)
 
-1. Nhận `GET`, tra index theo cache key (cùng thuật toán với `CacheKeyPolicy` để dùng lại cache cũ).
-2. Miss → gửi request lên origin với header đã lọc (bỏ `Host`, `remote-addr`…).
-3. Mỗi chunk nhận được: ghi vào file tạm **và** đẩy ngay cho player.
-4. Kết thúc: so kích thước với `Content-Length`, đổi tên nguyên tử, cập nhật index, phát sự kiện cho JavaScript.
-5. Player ngắt giữa chừng: tùy cấu hình, tải nốt để lưu cache hoặc hủy và xóa file tạm.
-6. Hai player cùng xin một segment: request thứ hai đọc theo file đang ghi (hoặc chờ), không tải hai lần.
+1. Receive the `GET` and look up the index by cache key (the same algorithm as `CacheKeyPolicy`, so old caches are reused).
+2. On a miss, send the request to the origin with filtered headers (drop `Host`, `remote-addr`...).
+3. For each chunk received: write it to a temp file **and** push it to the player at once.
+4. At the end: compare the size with `Content-Length`, rename atomically, update the index, and emit an event to JavaScript.
+5. If the player disconnects midway: depending on configuration, finish downloading to keep it in the cache, or cancel and delete the temp file.
+6. Two players asking for the same segment: the second request reads along the file being written (or waits), so it is not downloaded twice.
 
 ---
 
-## 5. Ba quyết định thiết kế khó
+## 5. Three hard design decisions
 
-### 5.1 Ai sở hữu chỉ mục cache?
+### 5.1 Who owns the cache index?
 
-Hiện nay JavaScript là nguồn sự thật (registry, LFU, generation guard). Khi Rust ghi file, có hai cách:
+Today JavaScript is the source of truth (registry, LFU, generation guard). When Rust writes the files, there are two ways:
 
-| | A. Rust sở hữu index | B. JavaScript vẫn sở hữu index |
+| | A. Rust owns the index | B. JavaScript still owns the index |
 |---|---|---|
-| Cách làm | Rust giữ index, LRU/LFU theo byte, eviction. JS gọi `clearCache`, `removeCachedVideo`, `stats` qua TurboModule | Rust ghi file rồi phát sự kiện `assetWritten {key, path, bytes}`; JS cập nhật registry và ra lệnh xóa |
-| Ưu | Một nguồn sự thật, không race giữa hai bên; eviction chạy cả khi JS bận | Thay đổi ít; giữ được `LFUSizePolicy` và test Jest hiện có |
-| Nhược | Phải viết lại policy và kiểm thử bằng Rust; `MemoryCachePolicyInterface` tùy biến của người dùng khó giữ | Hai bên cùng đụng một file (Rust phục vụ, JS xóa) → cần khóa/generation; vẫn phụ thuộc JS cho eviction |
-| Hợp với | Giai đoạn cuối | Giai đoạn chuyển tiếp |
+| How | Rust keeps the index, LRU/LFU by bytes, and eviction. JS calls `clearCache`, `removeCachedVideo`, `stats` through the TurboModule | Rust writes the file then emits an `assetWritten {key, path, bytes}` event; JS updates the registry and orders deletions |
+| Pro | One source of truth, no race between the two sides; eviction runs even when JS is busy | Fewer changes; keeps `LFUSizePolicy` and the existing Jest tests |
+| Con | The policies must be rewritten and tested in Rust; a user's custom `MemoryCachePolicyInterface` is hard to keep | Both sides touch the same file (Rust serves, JS deletes) → needs locking/generations; eviction still depends on JS |
+| Fits | The final phase | The transition phase |
 
-Đề xuất: **B trước, A sau**. Ở B, Rust kiểm tra generation do JS cấp trước khi promote, như `pinGenerationGuard` làm hiện nay.
+Proposal: **B first, A later**. With B, Rust checks the generation issued by JS before promoting, as `pinGenerationGuard` does today.
 
-### 5.2 HTTP client cho origin
+### 5.2 The HTTP client for the origin
 
-| Cách | Ưu | Nhược |
+| Approach | Pro | Con |
 |---|---|---|
-| `reqwest` + `rustls` (+ `rustls-platform-verifier`) | Toàn bộ trong Rust, streaming tự nhiên, giống nhau trên hai nền tảng | Không dùng interceptor OkHttp của app, không theo proxy hệ thống, không theo cấu hình trust/pinning của app; tăng kích thước binary |
-| Callback sang client native (OkHttp trên Android, `URLSession` trên iOS) qua trait Rust | Giữ đúng hành vi mạng hiện tại (Android đang dùng `OkHttpClientProvider` của React Native) | Phức tạp: phải stream byte qua FFI theo chunk; hai phần cài đặt |
+| `reqwest` + `rustls` (+ `rustls-platform-verifier`) | Everything stays in Rust, streaming is natural, identical on both platforms | Does not use the app's OkHttp interceptors, does not follow the system proxy, does not follow the app's trust/pinning configuration; larger binary |
+| A callback into the native client (OkHttp on Android, `URLSession` on iOS) through a Rust trait | Keeps today's network behaviour exactly (Android already uses React Native's `OkHttpClientProvider`) | Complex: bytes must be streamed across the FFI in chunks; two implementations |
 
-Đề xuất: mặc định `reqwest`; để một trait `OriginFetcher` để app cần pinning/interceptor có thể cắm client native.
+Proposal: `reqwest` by default, with an `OriginFetcher` trait so that an app that needs pinning or interceptors can plug in a native client.
 
-### 5.3 Cách nối Rust với React Native
+### 5.3 How to connect Rust to React Native
 
-| Cách | Mô tả | Rủi ro |
+| Approach | Description | Risk |
 |---|---|---|
-| `uniffi-bindgen-react-native` | Sinh TurboModule (C++/JSI) trực tiếp từ `#[uniffi::export]`; Mozilla và Filament phát hành **(W)** | Chưa tới 1.0 (dòng 0.31.0-x), sắp đổi tên thành `uniffi-bindgen-javascript` **(W)**; thêm một bước sinh mã |
-| TurboModule viết tay mỏng + C ABI/JNI | Giữ nguyên `NativeCacheVideoHttpProxy.ts`; Kotlin gọi `.so` qua JNI (crate `jni`), ObjC++ gọi hàm `extern "C"` trong xcframework | Viết tay vài hàm glue; API nhỏ nên ít việc |
+| `uniffi-bindgen-react-native` | Generates a TurboModule (C++/JSI) straight from `#[uniffi::export]`; released by Mozilla and Filament **(W)** | Not yet 1.0 (the 0.31.0-x line), about to be renamed `uniffi-bindgen-javascript` **(W)**; adds a code-generation step |
+| A thin hand-written TurboModule + C ABI/JNI | Keeps `NativeCacheVideoHttpProxy.ts` as it is; Kotlin calls the `.so` through JNI (the `jni` crate), ObjC++ calls the `extern "C"` functions in the xcframework | A few glue functions to write by hand; the API is small so the work is small |
 
-Đề xuất: **viết tay**, vì API rất nhỏ (`start`, `stop`, `configure`, vài lệnh cache, một kênh sự kiện) và README cam kết giữ nguyên public API. Đánh giá lại `uniffi` khi nó ra 1.0.
+Proposal: **hand-write it**, because the API is very small (`start`, `stop`, `configure`, a few cache commands, one event channel) and the README promises to keep the public API. Re-evaluate `uniffi` when it reaches 1.0.
 
-Đóng gói:
+Packaging:
 
-- Android: `cargo-ndk` build `arm64-v8a`, `armeabi-v7a`, `x86_64` (emulator) → `jniLibs/`; gọi trong Gradle hoặc build sẵn rồi phát hành kèm gói npm.
-- iOS: build `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios` → `xcodebuild -create-xcframework` → khai báo `vendored_frameworks` trong podspec.
-- Phát hành **binary build sẵn** trong gói npm để người dùng không cần cài Rust; Expo prebuild vẫn chạy như cũ.
+- Android: `cargo-ndk` builds `arm64-v8a`, `armeabi-v7a`, `x86_64` (emulator) → `jniLibs/`; run it in Gradle, or build ahead and ship with the npm package.
+- iOS: build `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios` → `xcodebuild -create-xcframework` → declare `vendored_frameworks` in the podspec.
+- Ship **prebuilt binaries** in the npm package so users do not need to install Rust; Expo prebuild runs as before.
 
 ---
 
-## 6. Lưu ý riêng từng nền tảng
+## 6. Platform-specific notes
 
 **iOS**
 
-- Bind `127.0.0.1` không cần quyền Local Network; bỏ Bonjour **(K, cần thử trên máy)**.
-- ATS: plugin Expo đã thêm ngoại lệ chỉ cho `localhost`/`127.0.0.1` — giữ nguyên.
-- AVPlayer với HLS: cần `Content-Type` playlist đúng (`application/vnd.apple.mpegurl` hoặc `application/x-mpegurl`); với file MP4 qua proxy, AVPlayer đòi Range/206 chuẩn **(K)**.
-- Vào nền: socket có thể bị hệ thống thu hồi mà app không được báo; nên dừng server và bind lại khi quay về **(W)**. Nếu cần phát âm thanh nền thì phải giữ server sống; khi đó kiểm tra socket còn dùng được hay không.
+- Binding `127.0.0.1` needs no Local Network permission; remove Bonjour **(K, needs a test on a device)**.
+- ATS: the Expo plugin already adds an exception for `localhost`/`127.0.0.1` only — keep it.
+- AVPlayer with HLS: the playlist needs the right `Content-Type` (`application/vnd.apple.mpegurl` or `application/x-mpegurl`); for MP4 through the proxy, AVPlayer demands correct Range/206 **(K)**.
+- Background: the system may reclaim the socket without telling the app; stop the server and bind again on return **(W)**. If background audio must keep playing, the server has to stay alive; then check whether the socket is still usable.
 
 **Android**
 
-- `network-security-config` chỉ mở cleartext cho `127.0.0.1` — giữ nguyên.
-- ExoPlayer/Media3 cũng có `CacheDataSource` riêng; proxy vẫn có ích để dùng một cache chung cho cả hai nền tảng và cho `react-native-video`.
-- Doze/vào nền: hành vi hiện tại là dừng server; giữ như vậy.
-- Đặt `panic = "abort"` hoặc bọc `catch_unwind` tại biên FFI để panic không làm sập app một cách khó hiểu.
+- `network-security-config` opens cleartext only for `127.0.0.1` — keep it.
+- ExoPlayer/Media3 has its own `CacheDataSource`; the proxy is still useful for one shared cache across both platforms and for `react-native-video`.
+- Doze/background: today's behaviour is to stop the server; keep that.
+- Set `panic = "abort"` or wrap calls in `catch_unwind` at the FFI boundary so a panic does not crash the app in a confusing way.
 
 ---
 
-## 7. Hiện trạng các dự án tương tự (W)
+## 7. State of similar projects (W)
 
-- `xue_hua_video_cache` (Flutter, Apache-2.0): lõi Rust gọi qua `flutter_rust_bridge` 2.12, build bằng Cargokit; gồm proxy localhost, LRU bộ nhớ + đĩa, pool tải theo Range (segment 2 MB mặc định), nhận diện MP4/M3U8; bind `127.0.0.1`, cần ngoại lệ ATS và cleartext như repo này. Trang gói không nói dùng crate HTTP nào. Đây là bằng chứng gần nhất rằng mô hình "proxy Rust trong app di động" chạy được trên cả iOS và Android.
-- `stream-download`: crate Rust tải stream vào cache cục bộ; có thể tham khảo phần lưu theo khoảng byte.
-- Ý tưởng đáng mượn từ gói Dart `streaming_video_cache`: chỉ cache các khoảng byte đã phát, có giới hạn LRU.
-- Thế hệ trước không dùng Rust: KTVHTTPCache (iOS), AndroidVideoCache (Android) **(K)**.
+- `xue_hua_video_cache` (Flutter, Apache-2.0): a Rust core called through `flutter_rust_bridge` 2.12, built with Cargokit; it has a localhost proxy, an in-memory + disk LRU, a Range-based download pool (2 MB segments by default), and MP4/M3U8 detection; it binds `127.0.0.1` and needs the ATS and cleartext exceptions, as this repo does. The package page does not say which HTTP crate it uses. This is the closest proof that a "Rust proxy inside a mobile app" works on both iOS and Android.
+- `stream-download`: a Rust crate that downloads a stream into a local cache; worth a look for how it stores by byte range.
+- An idea worth borrowing from the Dart package `streaming_video_cache`: cache only the byte ranges that were played, with an LRU limit.
+- The previous generation did not use Rust: KTVHTTPCache (iOS), AndroidVideoCache (Android) **(K)**.
 
 ---
 
-## 8. Lộ trình đề xuất
+## 8. Proposed roadmap
 
-| Giai đoạn | Nội dung | Kết quả kiểm chứng |
+| Phase | Content | Verification result |
 |---|---|---|
-| 0. Sửa nhanh (không Rust) | Bind `127.0.0.1`, bỏ Bonjour, thay `HashMap` + `sleep` bằng `ConcurrentHashMap` + `CompletableFuture` | Test Jest hiện có vẫn qua; máy khác trong LAN không gọi được proxy |
-| 1. Spike | Crate Rust tối thiểu: server hyper trả file tĩnh có Range, đóng gói xcframework + `.so`, gọi từ TurboModule | Phát một HLS đã cache sẵn trên iPhone và Android thật; đo kích thước binary mỗi ABI và thời gian khởi động |
-| 2. Data plane, index ở JS (5.1-B) | Playlist + segment + tee streaming + sửa playlist trong Rust; sự kiện `assetWritten` cho JS | So sánh với bản cũ: thời gian tới byte đầu, bộ nhớ JS heap khi cuộn danh sách video, tỷ lệ cache hit |
-| 3. Index trong Rust (5.1-A) | LRU theo byte, eviction, registry, `clearCache` | Bỏ được `verifiedWrite`/registry khỏi JS; test chuyển sang `cargo test` + test tích hợp |
-| 4. Mở rộng | MP4 qua proxy (Range), prefetch trong Rust, khôi phục khi mất mạng | |
+| 0. Quick fix (no Rust) | Bind `127.0.0.1`, remove Bonjour, replace `HashMap` + `sleep` with `ConcurrentHashMap` + `CompletableFuture` | The existing Jest tests still pass; another machine on the LAN cannot call the proxy |
+| 1. Spike | A minimal Rust crate: a hyper server serving a static file with Range, packaged as an xcframework + `.so`, called from a TurboModule | Play a pre-cached HLS on a real iPhone and Android device; measure binary size per ABI and start-up time |
+| 2. Data plane, index in JS (5.1-B) | Playlist + segment + tee streaming + playlist rewriting in Rust; an `assetWritten` event for JS | Compare with the old version: time to first byte, JS heap memory while scrolling a video list, cache hit rate |
+| 3. Index in Rust (5.1-A) | LRU by bytes, eviction, registry, `clearCache` | `verifiedWrite`/registry can be removed from JS; tests move to `cargo test` + integration tests |
+| 4. Expansion | MP4 through the proxy (Range), prefetch in Rust, recovery after network loss | |
 
-Việc cần đo, **chưa có số**: kích thước binary (tokio + hyper + rustls) cho từng ABI; thời gian tới byte đầu tiên trước và sau; bộ nhớ đỉnh khi phát HLS 1080p.
+Things to measure, **no numbers yet**: binary size (tokio + hyper + rustls) per ABI; time to first byte before and after; peak memory while playing 1080p HLS.
 
 ---
 
-## 9. Nguồn
+## 9. Sources
 
-**(R) Đọc trong mã nguồn repo** (commit `b0067d0`):
+**(R) Read in the repo source** (commit `b0067d0`):
 
 - `android/src/main/java/com/cachevideo/httpServer/Server.kt`, `CacheVideoHttpProxyModule.kt`
 - `ios/CacheVideoHttpProxy.mm`, `ios/GCDWebServer/GCDWebServer/Core/GCDWebServer.m`
 - `src/NativeCacheVideoHttpProxy.ts`, `src/Libs/httpProxy.ts`, `src/ProxyCacheManager.ts`, `src/Utils/util.ts`, `src/Utils/constants.ts`, `README.md`
 
-**(W) Tra trên web:**
+**(W) Looked up on the web:**
 
 - [Introducing Uniffi for React Native: Rust-Powered Turbo Modules — Mozilla Hacks](https://hacks.mozilla.org/2024/12/introducing-uniffi-for-react-native-rust-powered-turbo-modules/)
-- [uniffi-bindgen-react-native — tài liệu](https://jhugman.github.io/uniffi-bindgen-react-native) · [bản 0.31.0-6](https://newreleases.io/project/github/jhugman/uniffi-bindgen-react-native/release/0.31.0-6)
+- [uniffi-bindgen-react-native — documentation](https://jhugman.github.io/uniffi-bindgen-react-native) · [version 0.31.0-6](https://newreleases.io/project/github/jhugman/uniffi-bindgen-react-native/release/0.31.0-6)
 - [Apple TN2277 Networking and Multitasking](https://developer.apple.com/library/prerelease/mac/technotes/tn2277/_index.html)
 - [Apple Developer Forums: TCP server socket for localhost broken after background](https://developer.apple.com/forums/thread/85038)
 - [xue_hua_video_cache (pub.dev)](https://pub.dev/packages/xue_hua_video_cache)
 - [stream-download (docs.rs)](https://docs.rs/crate/stream-download/0.24.2)
 - [streaming_video_cache (pub.dev)](https://pub.dev/documentation/streaming_video_cache/latest/)
 
-**(K) Kiến thức sẵn có, chưa kiểm chứng:** lựa chọn crate ở mục 4.1, yêu cầu Range của AVPlayer, iOS không hỏi quyền Local Network khi chỉ bind loopback, KTVHTTPCache/AndroidVideoCache.
+**(K) Existing knowledge, unverified:** the choice of crates in section 4.1, AVPlayer's Range requirements, iOS not asking for the Local Network permission when only binding loopback, KTVHTTPCache/AndroidVideoCache.
 
 ---
 
-## Phụ lục A. Các phương án đã cân nhắc và lý do chọn Rust
+## Appendix A. Options considered and why Rust
 
-Quyết định ngày 2026-12-07: **Rust là lõi chung lâu dài.** Các phương án khác:
+Decision of 2026-12-07: **Rust is the long-term shared core.** The other options:
 
-### A.1 Không dùng proxy, dùng cache sẵn của player
+### A.1 No proxy, use the player's own cache
 
-- **Android, Media3/ExoPlayer (`SimpleCache` + `CacheDataSource`):** cache nằm trong player, hỗ trợ HLS, DASH, MP4, Range, LRU theo dung lượng, prefetch. Đây là cách tốt nhất trên riêng Android. `react-native-video` 6+ có tùy chọn `bufferConfig.cacheSizeMB` trên Android **(K, cần kiểm theo phiên bản)**.
-- **iOS không có cách tương đương cho HLS:** `AVAssetResourceLoaderDelegate` chạy tốt với MP4 nhưng khó cache segment HLS; `AVAssetDownloadURLSession` tải cả video để xem offline, app không tự làm LRU được **(K)**.
-- **Không chọn vì:** mỗi nền tảng một cách, không có chung chính sách cache, API prefetch và hành vi. iOS vẫn cần proxy.
+- **Android, Media3/ExoPlayer (`SimpleCache` + `CacheDataSource`):** the cache lives inside the player and supports HLS, DASH, MP4, Range, size-based LRU, and prefetch. This is the best approach on Android alone. `react-native-video` 6+ has a `bufferConfig.cacheSizeMB` option on Android **(K, check per version)**.
+- **iOS has no equivalent for HLS:** `AVAssetResourceLoaderDelegate` works well for MP4 but makes it hard to cache HLS segments; `AVAssetDownloadURLSession` downloads a whole video for offline viewing and the app cannot run its own LRU **(K)**.
+- **Not chosen because:** each platform gets its own approach, with no shared cache policy, prefetch API or behaviour. iOS still needs a proxy.
 
-### A.2 Proxy native riêng từng nền tảng, viết lại đúng cách
+### A.2 A separate native proxy per platform, rewritten properly
 
-- iOS: `GCDWebServerStreamedResponse`, SwiftNIO hoặc `NWListener`; tham khảo KTVHTTPCache. Android: NanoHTTPD trả chunked, Ktor CIO; tham khảo AndroidVideoCache (đã ngừng phát triển) **(K)**.
-- Tốc độ gần bằng Rust, vì cái chậm là vòng JavaScript/base64, không phải ngôn ngữ. Ít công nhất.
-- **Không chọn làm đích lâu dài vì:** hai mã nguồn, sửa lỗi hai lần, hành vi dễ lệch; Kotlin/Swift vẫn có thể dính data race như `Server.kt`. Phần sửa nhanh vẫn được dùng ở giai đoạn 0.
+- iOS: `GCDWebServerStreamedResponse`, SwiftNIO or `NWListener`; use KTVHTTPCache as a reference. Android: NanoHTTPD with chunked responses, Ktor CIO; use AndroidVideoCache as a reference (no longer developed) **(K)**.
+- Speed is close to Rust's, because what is slow is the JavaScript/base64 round trip, not the language. The least effort.
+- **Not chosen as the long-term target because:** two sources, bugs fixed twice, behaviour drifts easily; Kotlin/Swift can still hit data races like the one in `Server.kt`. The quick fixes are still used in phase 0.
 
-### A.3 Lõi chung bằng ngôn ngữ khác
+### A.3 A shared core in another language
 
-| Phương án | Ưu | Lý do không chọn |
+| Option | Pro | Why not chosen |
 |---|---|---|
-| **C++** (cpp-httplib, Boost.Beast, libcurl) | Ghép thẳng với C++ TurboModule; nhiều thư viện | Không an toàn bộ nhớ; crash trong proxy là crash cả app, khó tìm |
-| **Go** (gomobile) | `net/http` chắc chắn, viết server nhanh nhất | Có garbage collector và runtime riêng, binary nặng hơn; gomobile giới hạn kiểu; runtime Go khi app iOS vào nền cần xử lý thêm **(K)** |
-| **Kotlin Multiplatform** (Ktor CIO) | Đội Android quen Kotlin | Hệ sinh thái server trên iOS còn mỏng; nối vào React Native qua nhiều lớp |
+| **C++** (cpp-httplib, Boost.Beast, libcurl) | Plugs straight into the C++ TurboModule; many libraries | Not memory-safe; a crash in the proxy is a crash of the whole app, and hard to find |
+| **Go** (gomobile) | A solid `net/http`, the fastest way to write a server | It has a garbage collector and its own runtime, so the binary is heavier; gomobile limits the types; the Go runtime needs extra handling when an iOS app goes to the background **(K)** |
+| **Kotlin Multiplatform** (Ktor CIO) | The Android team knows Kotlin | The server ecosystem on iOS is thin; it connects to React Native through many layers |
 
-### A.4 Bảng so sánh
+### A.4 Comparison table
 
-| Tiêu chí | Cache của player | Native viết đúng | **Rust** | C++ | Go |
+| Criterion | Player cache | Native done right | **Rust** | C++ | Go |
 |---|---|---|---|---|---|
-| Tốc độ | Tốt nhất (Android) | Rất tốt | Rất tốt | Rất tốt | Tốt |
-| Một mã nguồn | Không | Không | **Có** | Có | Có |
-| An toàn bộ nhớ / đa luồng | Có | Một phần | **Có, kiểm lúc biên dịch** | Không | Có (có GC) |
-| Công sức | Ít | Ít–vừa | Vừa–nhiều | Vừa–nhiều | Vừa |
-| Kích thước app | Không tăng | Không tăng | Tăng vừa (cần đo) | Tăng ít | Tăng nhiều hơn |
-| HLS trên iOS | Không | Có | Có | Có | Có |
+| Speed | Best (Android) | Very good | Very good | Very good | Good |
+| One source | No | No | **Yes** | Yes | Yes |
+| Memory / thread safety | Yes | Partial | **Yes, checked at compile time** | No | Yes (with a GC) |
+| Effort | Low | Low–medium | Medium–high | Medium–high | Medium |
+| App size | No increase | No increase | Moderate increase (to be measured) | Small increase | Larger increase |
+| HLS on iOS | No | Yes | Yes | Yes | Yes |
 
-### A.5 Vì sao Rust
+### A.5 Why Rust
 
-- Một mã nguồn cho iOS và Android, hành vi giống nhau.
-- An toàn bộ nhớ và đa luồng được trình biên dịch kiểm tra; loại hẳn nhóm lỗi như data race ở `Server.kt` hay crash bộ nhớ của C++.
-- Không có garbage collector: bộ nhớ ổn định khi stream video.
-- Hệ sinh thái mạng chín muồi (`tokio`, `hyper`, `reqwest`, `rustls`); đã có app di động lớn dùng lõi Rust và có tiền lệ proxy video Rust trên di động (mục 7).
-- Dùng lại được cho Flutter hoặc desktop sau này.
+- One source for iOS and Android, with the same behaviour.
+- Memory safety and thread safety are checked by the compiler; whole classes of bugs, like the data race in `Server.kt` or C++'s memory crashes, are removed.
+- No garbage collector: memory is steady while streaming video.
+- A mature networking ecosystem (`tokio`, `hyper`, `reqwest`, `rustls`); large mobile apps already use a Rust core, and there is a precedent for a Rust video proxy on mobile (section 7).
+- It can be reused for Flutter or desktop later.
 
-**Cái giá chấp nhận:** đội phải học Rust; thêm bước build cho hai nền tảng (phát hành binary build sẵn để người dùng thư viện không cần Rust); kích thước app tăng, sẽ đo ở giai đoạn Spike.
+**The accepted cost:** the team must learn Rust; there is an extra build step for both platforms (ship prebuilt binaries so library users do not need Rust); app size grows, to be measured in the Spike phase.
 
 ---
 
-## Phụ lục B. TurboModule trong thiết kế này
+## Appendix B. The TurboModule in this design
 
-### B.1 TurboModule là gì
+### B.1 What a TurboModule is
 
-- Cách viết native module trong kiến trúc mới của React Native (mặc định từ RN 0.76).
-- Dựa trên **JSI**: JavaScript gọi thẳng hàm C++ thay vì gửi JSON qua bridge.
-- **Codegen** đọc file spec TypeScript (ở repo là `src/NativeCacheVideoHttpProxy.ts`) và sinh lớp C++, interface Kotlin, protocol Objective-C. Phía native cài sai chữ ký thì build hỏng.
-- Khởi tạo khi cần (lazy); có thể gọi đồng bộ.
-- TurboModule dành cho logic không có giao diện; thành phần giao diện native dùng Fabric (ví dụ `react-native-video`).
+- The way to write a native module in React Native's new architecture (the default since RN 0.76).
+- Built on **JSI**: JavaScript calls C++ functions directly instead of sending JSON across the bridge.
+- **Codegen** reads a TypeScript spec file (in this repo, `src/NativeCacheVideoHttpProxy.ts`) and generates a C++ class, a Kotlin interface and an Objective-C protocol. If the native side implements a wrong signature, the build breaks.
+- Initialised on demand (lazy); can be called synchronously.
+- A TurboModule is for logic without a UI; native UI components use Fabric (for example `react-native-video`).
 
-### B.2 Điểm yếu và cách thiết kế né
+### B.2 Weak points and how the design avoids them
 
-| Điểm yếu | Dấu vết trong repo (R) | Cách thiết kế Rust né |
+| Weak point | Trace in the repo (R) | How the Rust design avoids it |
 |---|---|---|
-| Codegen không có kiểu tiện cho dữ liệu nhị phân | Body video gửi bằng base64 qua `respond()` | Byte video không qua TurboModule; đi thẳng từ Rust tới player |
-| Kiểu phức tạp hỗ trợ kém | Header truyền bằng chuỗi `headersJson` | Giữ API điều khiển nhỏ, kiểu đơn giản |
-| Một spec chung cho hai nền tảng | iOS phải có hàm giả `downloadToFile` trả `NOT_IMPLEMENTED` | Logic nằm trong Rust, chung cho hai nền tảng |
-| `null` vẫn lọt qua lúc chạy | Tham số Kotlin không-null nhận `null` làm sập React instance | Kiểm tra đầu vào tại biên FFI; Rust dùng `Option` |
-| Lỗi native làm sập cả app | — | Rust an toàn bộ nhớ; bọc `catch_unwind` tại biên FFI |
-| Luồng khó làm đúng | Ghi chú tránh deadlock khi `dispatch_sync` lên main thread | Rust chạy trên runtime riêng; chỉ báo sự kiện về luồng JavaScript |
-| Gọi đồng bộ có thể chặn JavaScript | — | Mọi việc tốn thời gian trả `Promise` |
-| Phức tạp, khó debug, build lâu, không chạy trong Expo Go | README yêu cầu dev build | Chấp nhận; giữ glue Kotlin/ObjC++ mỏng nhất có thể |
+| Codegen has no convenient type for binary data | The video body is sent as base64 through `respond()` | Video bytes do not pass through the TurboModule; they go straight from Rust to the player |
+| Complex types are poorly supported | Headers are passed as a `headersJson` string | Keep the control API small, with simple types |
+| One shared spec for two platforms | iOS must have a fake `downloadToFile` that returns `NOT_IMPLEMENTED` | The logic lives in Rust, shared by both platforms |
+| `null` still slips through at run time | A non-null Kotlin parameter that receives `null` crashes the React instance | Check inputs at the FFI boundary; Rust uses `Option` |
+| A native error brings down the whole app | — | Rust is memory-safe; wrap calls in `catch_unwind` at the FFI boundary |
+| Threading is hard to get right | A note about avoiding deadlock when `dispatch_sync` targets the main thread | Rust runs on its own runtime; it reports events only back to the JavaScript thread |
+| A synchronous call can block JavaScript | — | Everything that takes time returns a `Promise` |
+| Complex, hard to debug, slow to build, does not run in Expo Go | The README requires a dev build | Accepted; keep the Kotlin/ObjC++ glue as thin as possible |
 
-### B.3 Vai trò của TurboModule sau khi chuyển sang Rust
+### B.3 The TurboModule's role after the move to Rust
 
-TurboModule chỉ còn là **cầu điều khiển**: `start`, `stop`, `configure`, lệnh cache (`clearCache`, `removeCachedVideo`, thống kê) và một kênh sự kiện (`assetWritten`, trạng thái server). Dữ liệu video không bao giờ đi qua nó.
+The TurboModule becomes only a **control bridge**: `start`, `stop`, `configure`, the cache commands (`clearCache`, `removeCachedVideo`, statistics) and one event channel (`assetWritten`, server state). Video data never passes through it.

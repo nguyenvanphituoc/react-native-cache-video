@@ -369,7 +369,6 @@ Remove a row once it is fixed.
 | `LIBRARY-06` | `example/` Android Release blocks `127.0.0.1`; `README.md` documents the permission for Expo only |
 | `VER-MOB-05` | both host apps crash at launch on the newest iOS (no scene life cycle) |
 | `LIBRARY-07` | the package ships `src/__mock__/` and `usePrefetch.test` files |
-| `LIBRARY-05` | `REVIEW.md` and `README.md` disagree on the supported architecture |
 | `DEP-01` | application code imports `src/Libs/` directly; interfaces are only partly in place |
 | `DEP-04`, `LIBRARY-01` | no boundary check and no API report |
 | `LNT-05` | lint passes with warnings |
