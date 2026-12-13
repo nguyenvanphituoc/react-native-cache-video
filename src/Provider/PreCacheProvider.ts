@@ -1,6 +1,7 @@
 import { DeviceEventEmitter } from 'react-native';
-// not the global URL: React Native's own appends `/` to `href`
-import { URL } from 'react-native-url-polyfill';
+// not the global URL: React Native's own appends `/` to `href` and throws on
+// `pathname`
+import { URL } from '../Utils/url';
 
 import type {
   PreCacheDelegate,

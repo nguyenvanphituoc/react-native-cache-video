@@ -83,7 +83,6 @@
     "react-native": "0.76.9",
     "react-native-blob-util": "^0.24.10",
     "react-native-builder-bob": "^0.30.3",
-    "react-native-url-polyfill": "^2.0.0",
     "release-it": "^15.0.0",
     "turbo": "^1.10.7",
     "typescript": "^5.0.2"
@@ -91,8 +90,7 @@
   "peerDependencies": {
     "react": "*",
     "react-native": "*",
-    "react-native-blob-util": "*",
-    "react-native-url-polyfill": "*"
+    "react-native-blob-util": "*"
   },
   "peerDependenciesMeta": {
     "@expo/config-plugins": {
@@ -119,7 +117,7 @@
       "^react-native-blob-util$": "<rootDir>/src/__mock__/react-native-blob-util.js"
     },
     "transformIgnorePatterns": [
-      "node_modules/(?!((jest-)?react-native|@react-native(-community)?|react-native-url-polyfill)/)"
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?)/)"
     ],
     "modulePathIgnorePatterns": [
       "<rootDir>/example/node_modules",

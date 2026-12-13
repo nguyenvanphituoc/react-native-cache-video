@@ -1,4 +1,4 @@
-import { URL } from 'react-native-url-polyfill';
+import { URL } from './url';
 // TASK-009 (UC-CleanModuleBoundary): import from the leaf module, not
 // `util.ts` — `util.ts` imports `CacheKeyPolicy` for `cacheKey()`, so
 // importing back from `util.ts` here was the require cycle.

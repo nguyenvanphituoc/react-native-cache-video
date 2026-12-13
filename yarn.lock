@@ -14301,7 +14301,6 @@ __metadata:
     react-native: 0.81.4
     react-native-blob-util: ^0.24.10
     react-native-cache-video: "*"
-    react-native-url-polyfill: ^2.0.0
     react-native-video: ^6.19.2
     typescript: ~5.9.2
   languageName: unknown
@@ -14325,7 +14324,6 @@ __metadata:
     react: 19.1.4
     react-native: 0.81.6
     react-native-blob-util: ^0.24.10
-    react-native-url-polyfill: ^2.0.0
     react-native-video: ^6.19.2
   languageName: unknown
   linkType: soft
@@ -14356,7 +14354,6 @@ __metadata:
     react-native: 0.76.9
     react-native-blob-util: ^0.24.10
     react-native-builder-bob: ^0.30.3
-    react-native-url-polyfill: ^2.0.0
     release-it: ^15.0.0
     turbo: ^1.10.7
     typescript: ^5.0.2
@@ -14364,7 +14361,6 @@ __metadata:
     react: "*"
     react-native: "*"
     react-native-blob-util: "*"
-    react-native-url-polyfill: "*"
   peerDependenciesMeta:
     "@expo/config-plugins":
       optional: true
@@ -14372,17 +14368,6 @@ __metadata:
       optional: true
   languageName: unknown
   linkType: soft
-
-"react-native-url-polyfill@npm:^2.0.0":
-  version: 2.0.0
-  resolution: "react-native-url-polyfill@npm:2.0.0"
-  dependencies:
-    whatwg-url-without-unicode: 8.0.0-3
-  peerDependencies:
-    react-native: "*"
-  checksum: 1a2e1030a62fd093764b5330ce0ff34d72246e581dd2892cddc347d8621931aeb2c9ea3e054960484a1259230e8461e569e1890f1ff452d3c5c0adef70190fc3
-  languageName: node
-  linkType: hard
 
 "react-native-video@npm:^6.19.2":
   version: 6.19.2

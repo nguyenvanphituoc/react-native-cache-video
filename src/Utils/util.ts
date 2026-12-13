@@ -1,4 +1,4 @@
-import { URL, URLSearchParams } from 'react-native-url-polyfill';
+import { URL, URLSearchParams } from './url';
 import {
   LOCALHOST,
   MAX_PORT,

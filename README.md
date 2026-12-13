@@ -73,9 +73,9 @@ A `config` that is refused starts nothing: no server, and **no fallback to the J
 ## Installation
 
 ```sh
-npm install react-native-blob-util react-native-url-polyfill react-native-cache-video
+npm install react-native-blob-util react-native-cache-video
 # or
-yarn add react-native-blob-util react-native-url-polyfill react-native-cache-video
+yarn add react-native-blob-util react-native-cache-video
 ```
 
 The same build is also mirrored to [GitHub Packages](https://github.com/nguyenvanphituoc/react-native-cache-video/packages) as `@nguyenvanphituoc/react-native-cache-video`. npm is the main source; use the mirror only if you need it. GitHub Packages asks for a token with `read:packages`, even for a public package:
@@ -92,7 +92,7 @@ The library ships a **custom TurboModule**, so it does **not** run in **Expo Go*
 [Expo Dev Client](https://docs.expo.dev/develop/development-builds/introduction/) with prebuild:
 
 ```sh
-npx expo install react-native-cache-video react-native-blob-util react-native-url-polyfill react-native-video
+npx expo install react-native-cache-video react-native-blob-util react-native-video
 ```
 
 Add the config plugin to `app.json` / `app.config.js`, then `npx expo prebuild` and `npx expo run:android` (or `run:ios`):

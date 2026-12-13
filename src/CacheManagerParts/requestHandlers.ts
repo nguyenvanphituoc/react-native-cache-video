@@ -1,4 +1,5 @@
 import type { RequestInterface, ResponseInterface } from '../types/type';
+import { URL } from '../Utils/url';
 import { KEY_PREFIX } from '../Utils/constants';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { getOriginURL, isHLSUrl } from '../Utils/util';
@@ -14,10 +15,9 @@ import { cacheFolder, runningPort, type ManagerState } from './state';
  */
 export function isAbsoluteHttpUrl(candidate: string): boolean {
   try {
-    // the polyfill, matching Utils/cacheKeyPolicy — not the ambient global,
-    // whose availability differs across RN versions and platforms
-    const { URL: PolyfilledURL } = require('react-native-url-polyfill');
-    const parsed = new PolyfilledURL(candidate);
+    // the library's own URL, matching Utils/cacheKeyPolicy — not the ambient
+    // global, whose availability differs across RN versions and platforms
+    const parsed = new URL(candidate);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
