@@ -11,8 +11,8 @@ pub(crate) fn same_origin(from: &Url, to: &Url) -> bool {
         && from.port_or_known_default() == to.port_or_known_default()
 }
 
-/// Whether the hop goes from an encrypted address to a plain one. Nothing a rule
-/// or the caller gave is sent over it.
+/// Whether the hop goes from an encrypted address to a plain one. No header of a
+/// rule and no credential header of the caller is sent over it.
 pub(crate) fn downgrades(from: &Url, to: &Url) -> bool {
     from.scheme() == "https" && to.scheme() == "http"
 }

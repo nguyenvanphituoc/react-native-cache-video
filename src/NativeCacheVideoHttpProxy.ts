@@ -52,7 +52,8 @@ export interface Spec extends TurboModule {
   // Rejects FS_NOT_FOUND when nothing is there.
   fsStat(path: string): Promise<string>;
   // The stat objects of a folder's direct children, as a JSON array. Rejects
-  // FS_NOT_FOUND when the folder is missing.
+  // FS_NOT_FOUND when nothing is at the path; FS_FAILED for a file or an
+  // unreadable folder.
   fsList(path: string): Promise<string>;
   // Creates the folder and any missing parent; resolves when it already exists.
   fsMkdir(path: string): Promise<void>;

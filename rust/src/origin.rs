@@ -263,8 +263,8 @@ impl Origin {
         let mut base = headers;
         let rules = crate::originheaders::current();
         let mut hops = 0;
-        // After a hop from https to http nothing the rules or the caller gave is
-        // sent any more.
+        // After a hop from https to http the rules give nothing any more, and the
+        // credential headers of the caller are gone; its other headers stay.
         let mut downgraded = false;
         loop {
             // The address written as such is not looked up, here or after a

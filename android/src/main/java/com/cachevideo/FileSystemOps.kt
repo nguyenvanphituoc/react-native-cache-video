@@ -35,7 +35,10 @@ internal object FileSystemOps {
 
   fun list(path: String, promise: Promise) = run(promise) {
     val folder = file(path)
-    val children = folder.listFiles() ?: throw NotFound("not a folder: $path")
+    // As on iOS: a missing path is FS_NOT_FOUND, a file or an unreadable folder
+    // is FS_FAILED.
+    if (!folder.exists()) throw NotFound("not found: $path")
+    val children = folder.listFiles() ?: throw IOException("not a readable folder: $path")
     // A child that is gone between the listing and its stat is left out, as on
     // iOS: only a missing folder rejects.
     JSONArray(children.mapNotNull { child -> try { statOf(child) } catch (e: NotFound) { null } }).toString()
