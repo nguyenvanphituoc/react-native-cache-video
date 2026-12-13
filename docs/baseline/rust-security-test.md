@@ -10,7 +10,7 @@ What the tests could not reach: the Android platform verifier and the iOS one (t
 
 ## Probes
 
-All probes are in `rust/tests/security_probe.rs`. Run them all with `cargo test --manifest-path rust/Cargo.toml --test security_probe`. Each row names the test that holds it.
+All probes are in `rust/tests/security_probe.rs`, `security_probe_limits.rs` and `security_probe_revocation.rs`. Run them all with `cargo test --manifest-path rust/Cargo.toml --test security_probe --test security_probe_limits --test security_probe_revocation`. Each row names the test that holds it.
 
 | probe | command | observed |
 |---|---|---|
@@ -21,12 +21,12 @@ All probes are in `rust/tests/security_probe.rs`. Run them all with `cargo test 
 | Secret: made fresh | `cargo test --test security_probe the_secret_is_not_the_same_twice` | 50 starts gave 50 different 32-digit hex secrets |
 | Private origins: userinfo tricks (`user@`, `example.com@127.0.0.1`, `%40`, backslash), short and octal and hex forms of 127.0.0.1, trailing dot, `0`, IPv6 forms of loopback, a zone id, `localhost.localdomain`, 169.254.169.254, `fd00:ec2::254`, 192.168.1.1, 100.100.100.200 | `cargo test --test security_probe private_origins_written_in_unusual_ways` | none served; two listeners on `127.0.0.1` and `::1` were never connected to; nothing written |
 | Private origins: the edges of the address rule (6to4, NAT64, mapped, compatible, unspecified, site local, multicast, broadcast) | `cargo test --test security_probe the_private_rule_has_no_gap` | 17 addresses judged as the table of the rule says |
-| Limits: a playlist of 9 MiB, an announced length of 4 GB over a lowered file limit, a file of no length that grows past the limit | `cargo test --test security_probe an_origin_that_floods` | 502; 502 `origin answer too large`; the endless one never completed whole; no finished file kept |
-| Limits: 70 connections that send nothing, then a request | `cargo test --test security_probe idle_connections -- --nocapture` | the player's request got no answer for the 2 s it was watched; after the idle ones closed the server answered 200 again and was alive (see F2) |
-| Limits: a request head of 40 KiB, a head that never ends | `cargo test --test security_probe a_head_over_the_limit` | no 200; the connection was cut; the server went on answering |
-| Path tricks: 20 origin paths (`../`, `%2e%2e`, `%2f`, backslash, null byte, 400-character name and extension, query and fragment with `../`, right-to-left mark, `.`, `..`, `/`) with no range, a range, and a range with `../` in it | `cargo test --test security_probe path_tricks_in_the_origin_address` | every answer a status; nothing written outside the cache folder; every file in it is named `react-native-cache-video-<hash>` with no `/` or `..` |
-| Revocation list address: a certificate naming `http://127.0.0.1:<port>/internal/admin?x=1` as its list, reported revoked by the platform without an OCSP responder | `cargo test --test security_probe the_revocation_list_address_is_connected_to` | the core connected to the loopback address and sent `GET /internal/admin?x=1 HTTP/1.0` to it (see F1); the certificate was then refused for lack of a list |
-| Revocation list address: a list server that accepts and stays silent | `cargo test --test security_probe a_silent_revocation_list_server` | given up on after 5 s, certificate refused |
+| Limits: a playlist of 9 MiB, an announced length of 4 GB over a lowered file limit, a file of no length that grows past the limit | `cargo test --test security_probe_limits an_origin_that_floods` | 502; 502 `origin answer too large`; the endless one never completed whole; no finished file kept |
+| Limits: 70 connections that send nothing, then a request | `cargo test --test security_probe_limits idle_connections -- --nocapture` | the player's request got no answer for the 2 s it was watched; after the idle ones closed the server answered 200 again and was alive (see F2) |
+| Limits: a request head of 40 KiB, a head that never ends | `cargo test --test security_probe_limits a_head_over_the_limit` | no 200; the connection was cut; the server went on answering |
+| Path tricks: 20 origin paths (`../`, `%2e%2e`, `%2f`, backslash, null byte, 400-character name and extension, query and fragment with `../`, right-to-left mark, `.`, `..`, `/`) with no range, a range, and a range with `../` in it | `cargo test --test security_probe_limits path_tricks_in_the_origin_address` | every answer a status; nothing written outside the cache folder; every file in it is named `react-native-cache-video-<hash>` with no `/` or `..` |
+| Revocation list address: a certificate naming `http://127.0.0.1:<port>/internal/admin?x=1` as its list, reported revoked by the platform without an OCSP responder | `cargo test --test security_probe_revocation the_revocation_list_address_is_connected_to` | the core connected to the loopback address and sent `GET /internal/admin?x=1 HTTP/1.0` to it (see F1); the certificate was then refused for lack of a list |
+| Revocation list address: a list server that accepts and stays silent | `cargo test --test security_probe_revocation a_silent_revocation_list_server` | given up on after 5 s, certificate refused |
 
 ## Findings
 

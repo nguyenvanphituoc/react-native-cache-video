@@ -31,6 +31,7 @@ the option). `legacyJsProxy: true` accepts them as before.
 | `onEvict` | the `eviction` event of `logging.onLog`, with `level: 'info'` |
 | `FreePolicy`, `LFUPolicy`, `LFUSizePolicy` as `cachePolicy` | `cache.maxVideos` or `cache.maxBytes` (not both), and `chooseVictims` for your own order. On `<CacheManagerProvider>` with no `config`, the three are mapped for you: `LFUPolicy(n)` to `maxVideos: n`, `LFUSizePolicy(mb)` to `maxBytes`, `FreePolicy` to no limit (one log line says so) |
 | a custom `cachePolicy` class | `cache.maxVideos` or `cache.maxBytes` with `chooseVictims`; the provider refuses the class with `OPTION_REMOVED` (field `cachePolicy`) and starts nothing |
+| `HttpProxy`, `CacheVideoHttpProxy` (exports of the raw native module) | `CacheManagerProvider`, `useProxyCacheManager()` and `useAsyncCache()`; `BridgeServer` is still exported |
 
 `cache.protect` is a list of keys, as `dump()` lists them, that the core never evicts: not offered to
 `chooseVictims`, not deleted by its reply, not deleted by the built-in policy. A key that is not cached is

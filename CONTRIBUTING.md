@@ -116,6 +116,10 @@ We use [TypeScript](https://www.typescriptlang.org/) for type checking, [ESLint]
 
 Our pre-commit hooks verify that the linter and tests pass when committing.
 
+### File length limit
+
+No source file may be over 300 lines (blank and comment-only lines are not counted). `yarn lint` runs `scripts/lint/max-lines.mjs`. Files that are over the limit today are tracked in `scripts/lint/max-lines-baseline.json`, which may only shrink: remove an entry when you split a file.
+
 ### Publishing to npm
 
 We use [release-it](https://github.com/release-it/release-it) to make it easier to publish new versions. It handles common tasks like bumping version based on semver, creating tags and releases etc.
