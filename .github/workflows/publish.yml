@@ -44,6 +44,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # REQUIRED — OIDC token minting
+      packages: write # GitHub Packages mirror, see the publish step
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -101,9 +102,11 @@ jobs:
       - name: Check what the package holds
         run: bash scripts/release/pack-check.sh contents
 
-      - name: Publish to npm
+      - name: Publish to npm and GitHub Packages
         # False only for a published release, or a manual run with dry_run off.
         if: ${{ !inputs.dry_run }}
+        env:
+          GH_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # No NODE_AUTH_TOKEN / .npmrc — OIDC provides the credential.
         #
         # --loglevel verbose is deliberate and worth keeping: npm's oidc()
@@ -113,7 +116,21 @@ jobs:
         # cause. The `oidc` verbose lines name it exactly — the registry's own
         # message for a refused exchange, a missing token in the response, or
         # skipped-for-permissions.
-        run: npm publish --access public --loglevel verbose
+        #
+        # The second half mirrors the same build to GitHub Packages, which is
+        # what fills the repository's "Packages" sidebar. GitHub Packages only
+        # accepts a scoped name, so the copy is published as
+        # @nguyenvanphituoc/react-native-cache-video. It runs after npm, so a
+        # refused npm publish never leaves a GitHub-only release behind. It
+        # is one step on purpose: scripts/release/workflow-check.mjs allows
+        # exactly one publish step.
+        run: |
+          npm publish --access public --loglevel verbose
+
+          npm pkg set name=@nguyenvanphituoc/react-native-cache-video
+          npm pkg set publishConfig.registry=https://npm.pkg.github.com
+          echo "//npm.pkg.github.com/:_authToken=${GH_PACKAGES_TOKEN}" > "$RUNNER_TEMP/github-packages.npmrc"
+          npm publish --ignore-scripts --userconfig "$RUNNER_TEMP/github-packages.npmrc" --registry https://npm.pkg.github.com
 
       - name: Verify what the registry now serves
         if: ${{ !inputs.dry_run }}

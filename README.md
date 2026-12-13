@@ -78,6 +78,14 @@ npm install react-native-blob-util react-native-url-polyfill react-native-cache-
 yarn add react-native-blob-util react-native-url-polyfill react-native-cache-video
 ```
 
+The same build is also mirrored to [GitHub Packages](https://github.com/nguyenvanphituoc/react-native-cache-video/packages) as `@nguyenvanphituoc/react-native-cache-video`. npm is the main source; use the mirror only if you need it. GitHub Packages asks for a token with `read:packages`, even for a public package:
+
+```ini
+# .npmrc
+@nguyenvanphituoc:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
 ### Use with Expo
 
 The library ships a **custom TurboModule**, so it does **not** run in **Expo Go**. Use an
