@@ -10,6 +10,7 @@ pub mod index;
 pub mod keyrules;
 pub mod log;
 pub mod origin;
+pub mod originheaders;
 pub mod playlist;
 pub mod prefetch;
 mod registry;

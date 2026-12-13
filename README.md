@@ -242,6 +242,26 @@ const { key, rule, applied } = await cacheManager.explainKey(url);
 The rules (`dropParams`, `keepParams`, `dropHost`, `keepHost`, `replacePathPart`) are in
 [Key rules](docs/configuration.md#key-rules).
 
+### 7. Origin that needs headers (tokens, API keys)
+
+The Rust core calls the origin itself, so your `axios` configuration, interceptors and native HTTP client settings do not apply to it. To send a header to an origin, give **`origin.headers`**: rules by host, applied in order (a later rule wins for the same header name):
+
+```ts
+<CacheManagerProvider
+  config={{
+    origin: {
+      headers: [
+        { host: 'cdn.example.com', headers: { Authorization: `Bearer ${token}` } },
+        { host: '*.example.com', headers: { 'X-Api-Key': key } }, // every name under it, not example.com
+      ],
+    },
+  }}
+>
+```
+
+Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again; `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
+**Redirects:** the client drops `Authorization` and `Cookie` when an origin redirects to another host; a header with any other name follows the redirect. Not available with `legacyJsProxy`.
+
 ## Documentation
 
 [Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Security](docs/security.md) ·

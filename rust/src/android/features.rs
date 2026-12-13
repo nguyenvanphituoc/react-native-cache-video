@@ -79,6 +79,19 @@ pub extern "system" fn Java_com_cachevideo_RustCore_keyRules<'local>(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_cachevideo_RustCore_originHeaders<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    rules: JString<'local>,
+) -> jstring {
+    let rules = env.get_string(&rules).ok().map(String::from);
+    given(
+        &mut env,
+        rules.map(|rules| crate::origin_headers_set(&rules)),
+    )
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_cachevideo_RustCore_explainKey<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,

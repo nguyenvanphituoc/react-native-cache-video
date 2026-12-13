@@ -17,6 +17,7 @@ const methods = {
     return {
       log: s.rustLog,
       keyRules: s.rustKeyRules,
+      originHeaders: s.rustOriginHeaders,
       prefetch: s.rustPrefetchSettings,
       prefetched: s.rustPrefetchedAddresses,
       evictionTimeoutMs: s.rustEvictionTimeoutMs,

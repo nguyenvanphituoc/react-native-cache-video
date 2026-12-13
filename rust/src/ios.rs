@@ -282,6 +282,15 @@ pub unsafe extern "C" fn rncv_core_key_rules(rules: *const c_char) -> *mut c_cha
     given(text(rules).map(crate::key_rules_set))
 }
 
+/// Puts the origin header rules (a JSON array) in force.
+///
+/// # Safety
+/// `rules` is null or a NUL-terminated string that outlives the call.
+#[no_mangle]
+pub unsafe extern "C" fn rncv_core_origin_headers(rules: *const c_char) -> *mut c_char {
+    given(text(rules).map(crate::origin_headers_set))
+}
+
 /// The cache key of `address` and the rule that shaped it, as JSON.
 ///
 /// # Safety

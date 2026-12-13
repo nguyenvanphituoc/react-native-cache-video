@@ -20,7 +20,7 @@ mod json;
 mod parse;
 mod rules;
 
-pub(crate) use json::string_list;
+pub(crate) use json::{string_list, Json};
 pub use rules::{KeyRules, Parts};
 
 /// The longest path pattern, in characters.

@@ -263,6 +263,10 @@ impl Origin {
         if !(self.verifier_ready)() {
             return Err(OriginError::VerifierNotReady);
         }
+        let mut headers = headers;
+        if let (Some(rules), Some(host)) = (crate::originheaders::current(), url.host_str()) {
+            rules.apply(host, &mut headers);
+        }
         let request = self.client.request(method, url).headers(headers);
         request.send().await.map_err(|error| {
             if certificate_refused(&error) {

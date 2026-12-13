@@ -170,6 +170,8 @@ export interface Spec extends TurboModule {
   rustPrefetchStatus(): Promise<string>;
   // `rules` is a JSON array of key rules; `[]` puts none in force.
   rustKeyRules(rules: string): Promise<string>;
+  // `rules` is a JSON array of {host, headers}; `[]` puts none in force.
+  rustOriginHeaders(rules: string): Promise<string>;
   rustExplainKey(address: string): Promise<string>;
 }
 

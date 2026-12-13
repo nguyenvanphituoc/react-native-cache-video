@@ -1,4 +1,9 @@
-import type { CoreConfig, CoreKeyRule, CoreLogLevel } from '../../types/type';
+import type {
+  CoreConfig,
+  CoreKeyRule,
+  CoreLogLevel,
+  CoreOriginHeaderRule,
+} from '../../types/type';
 import { isPlainObject, LOG_LEVELS } from './guards';
 import { coreError, MIGRATION_GUIDE } from './errors';
 import {
@@ -11,6 +16,7 @@ import {
   wholeNumber,
 } from './configGuards';
 import { parseKeyRules } from './keyRules';
+import { parseOriginHeaders } from './originHeaders';
 import type { RustIndexPolicy } from './cacheIndex';
 
 // - MARK: The one configuration
@@ -33,6 +39,7 @@ export interface ParsedCoreConfig {
   };
   prefetch: { window: number; concurrency: number; runInBackground: boolean };
   keyRules: CoreKeyRule[];
+  originHeaders: CoreOriginHeaderRule[];
   logging: {
     level: CoreLogLevel;
     ringSize: number;
@@ -57,6 +64,7 @@ const TOP_LEVEL = [
   'cache',
   'prefetch',
   'keyRules',
+  'origin',
   'logging',
   'clear',
   ...REMOVED_OPTIONS,
@@ -166,6 +174,13 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
   const keyRules =
     config.keyRules === undefined ? [] : parseKeyRules(config.keyRules);
 
+  const originIn = sectionOf(config, 'origin', ['headers']);
+  if (legacyJsProxy && config.origin !== undefined) {
+    throw invalid('origin', 'absent with legacyJsProxy', config.origin);
+  }
+  const originHeaders =
+    originIn.headers === undefined ? [] : parseOriginHeaders(originIn.headers);
+
   const loggingIn = sectionOf(config, 'logging', [
     'level',
     'ringSize',
@@ -208,6 +223,7 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
     cache,
     prefetch,
     keyRules,
+    originHeaders,
     logging,
     clearOnStart,
   };

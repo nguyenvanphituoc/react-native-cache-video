@@ -12,7 +12,7 @@ pub(crate) use indexing::{
     index_set_limit, index_start, index_status, index_stop,
 };
 pub(crate) use prefetching::{
-    explain_key, key_rules_set, log_configure, prefetch_app_state, prefetch_configure,
-    prefetch_start, prefetch_status,
+    explain_key, key_rules_set, log_configure, origin_headers_set, prefetch_app_state,
+    prefetch_configure, prefetch_start, prefetch_status,
 };
 pub(crate) use serving::{cancel, poll, save_totals, secret, serve, start, stop};

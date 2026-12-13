@@ -46,6 +46,7 @@ const s = {
   rustInitFails: false,
   rustLog: { level: 'off', ringSize: 256 },
   rustKeyRules: [],
+  rustOriginHeaders: [],
   rustKeyRulesRefusal: null,
   rustPrefetchSettings: defaultPrefetchSettings(),
   rustPrefetchedAddresses: [],
@@ -78,6 +79,7 @@ function resetState() {
   s.rustInitFails = false;
   s.rustLog = { level: 'off', ringSize: 256 };
   s.rustKeyRules = [];
+  s.rustOriginHeaders = [];
   s.rustKeyRulesRefusal = null;
   s.rustPrefetchSettings = defaultPrefetchSettings();
   s.rustPrefetchedAddresses = [];

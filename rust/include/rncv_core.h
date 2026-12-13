@@ -299,6 +299,17 @@ char *rncv_core_prefetch_status(void);
 char *rncv_core_key_rules(const char *rules);
 
 /*
+ * Puts the origin header rules in force: a JSON array of
+ * {"host":"cdn.example.com"|"*.example.com","headers":{"Name":"value",…}}, applied in
+ * order, a later rule winning for the same header name. Nothing is sent to a host
+ * no rule names. A header the core sets itself (range, host, length, connection…)
+ * is refused. "[]" means none. A refused set gives {"code":-7,"error":"bad-config",
+ * "field":"origin.headers[<n>].<name>","reason":"…"} and the previous rules stay.
+ * Returns {"code":0,"rules":N} otherwise.
+ */
+char *rncv_core_origin_headers(const char *rules);
+
+/*
  * The cache key of `address` and the rule that shaped it:
  * {"code":0,"key":"…","rule":"…" or null,"applied":[{"index":N,"rule":"…"}]};
  * {"code":-10,"error":"no-key"} for an address that has none;

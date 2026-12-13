@@ -286,6 +286,14 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     rust.call(promise) { RustCore.keyRules(rules) }
   }
 
+  override fun rustOriginHeaders(rules: String?, promise: Promise) {
+    if (rules == null) {
+      promise.reject("RUST_CALL_FAILED", "rules must be a string")
+      return
+    }
+    rust.call(promise) { RustCore.originHeaders(rules) }
+  }
+
   override fun rustExplainKey(address: String?, promise: Promise) {
     if (address == null) {
       promise.reject("RUST_CALL_FAILED", "address must be a string")

@@ -63,6 +63,23 @@ const methods = {
     return s.rustAnswer({ code: 0, rules: parsed.length });
   }),
 
+  rustOriginHeaders: jest.fn((rules) => {
+    if (typeof rules !== 'string') {
+      return s.rustBadCall('s.rustOriginHeaders', [rules]);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rules);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!Array.isArray(parsed)) {
+      return s.rustAnswer({ code: -1, error: 'bad-argument' });
+    }
+    s.rustOriginHeaders = parsed;
+    return s.rustAnswer({ code: 0, rules: parsed.length });
+  }),
+
   // The prefetch lives in the caching server: -2 without one, and a restart
   // goes back to the defaults.
   rustPrefetchConfigure: jest.fn((window, concurrency, background) => {
