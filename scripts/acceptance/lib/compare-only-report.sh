@@ -152,8 +152,8 @@ ${trips.join('\n')}
   3 of 10 segments). Round 2 changed three things together, the poll of the core's figure (20 ms to 5 ms), the files
   of one video fetched at a time (1 to 4) and the way the JavaScript proxy's figure is taken; their effects were not
   measured apart.
-- With the thread busy the core is still slower than the JavaScript proxy on iOS for prefetch speed (the \`no\`
-  rows of the bar). The idle rows are the bar.
+- With the thread busy the figures of three repetitions can differ several times over, so a \`no\` in a busy row of
+  the bar is a result of that run and not a settled finding. The idle rows are the bar.
 - Not measured: a real phone, the oldest supported systems, memory, and playback start time. No gain is claimed.
 `;
 fs.writeFileSync(`${repo}/docs/baseline/rust-only-perf.md`, text);

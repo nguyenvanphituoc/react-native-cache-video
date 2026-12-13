@@ -7,7 +7,7 @@ each launch is in `artifacts/acceptance/<run>-rust-compare-<platform>/`. Every f
 labelled so: it says nothing about a phone. A cell that could not be run is `not accepted` with the reason, never a
 figure.
 
-Android: measured 2026-12-13. iOS: measured 2026-12-12 (not measured again on 2026-12-13: the app did not launch on the simulator).
+Android: measured 2026-12-13. iOS: measured 2026-12-13.
 
 ## Figures
 
@@ -22,15 +22,15 @@ A figure is the median of 3 repetitions in one launch; each repetition empties t
 | time to first byte | ios | js | idle | 34 | ms | 3 | virtual-device |
 | time to first byte | ios | core | idle | 17 | ms | 3 | virtual-device |
 | time to first byte | ios | js | busy | 20 | ms | 3 | virtual-device |
-| time to first byte | ios | core | busy | 19 | ms | 3 | virtual-device |
+| time to first byte | ios | core | busy | 81 | ms | 3 | virtual-device |
 | prefetch speed | android | js | idle | 100 | segments/s | 3 | virtual-device |
 | prefetch speed | android | core | idle | 625 | segments/s | 3 | virtual-device |
 | prefetch speed | android | js | busy | 150 | segments/s | 3 | virtual-device |
 | prefetch speed | android | core | busy | 526.3 | segments/s | 3 | virtual-device |
-| prefetch speed | ios | js | idle | 68.2 | segments/s | 3 | virtual-device |
-| prefetch speed | ios | core | idle | 303 | segments/s | 3 | virtual-device |
-| prefetch speed | ios | js | busy | 187.5 | segments/s | 3 | virtual-device |
-| prefetch speed | ios | core | busy | 125 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | js | idle | 66.7 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | core | idle | 588.2 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | js | busy | 31.6 | segments/s | 3 | virtual-device |
+| prefetch speed | ios | core | busy | 100 | segments/s | 3 | virtual-device |
 
 ## Bar
 
@@ -43,11 +43,11 @@ of the script.
 | time to first byte | android | idle | 32 | 17 | yes |  |
 | time to first byte | android | busy | 20 | 20 | yes |  |
 | time to first byte | ios | idle | 34 | 17 | yes |  |
-| time to first byte | ios | busy | 20 | 19 | yes |  |
+| time to first byte | ios | busy | 20 | 81 | no | the core is worse here: the report does not claim otherwise |
 | prefetch speed | android | idle | 100 | 625 | yes |  |
 | prefetch speed | android | busy | 150 | 526.3 | yes |  |
-| prefetch speed | ios | idle | 68.2 | 303 | yes |  |
-| prefetch speed | ios | busy | 187.5 | 125 | no | the core is worse here: the report does not claim otherwise |
+| prefetch speed | ios | idle | 66.7 | 588.2 | yes |  |
+| prefetch speed | ios | busy | 31.6 | 100 | yes |  |
 
 ## What each prefetch wrote
 
@@ -63,7 +63,7 @@ two rows of a pair do not write the same number of files. The last column is how
 | android | core | busy | 10 | 10 | 0 |
 | ios | js | idle | 3 | 10 | 40 |
 | ios | core | idle | 10 | 10 | 0 |
-| ios | js | busy | 3 | 10 | 14 |
+| ios | js | busy | 3 | 10 | 92 |
 | ios | core | busy | 10 | 10 | 0 |
 
 ## Eviction round trip
@@ -76,7 +76,7 @@ here.
 | platform | figure | unit | runs | label | timeout | more than half the timeout |
 |---|---|---|---|---|---|---|
 | android | 216 | ms | 3 | virtual-device | 2000 | no |
-| ios | 49 | ms | 3 | virtual-device | 2000 | no |
+| ios | 343 | ms | 3 | virtual-device | 2000 | no |
 
 ## How each figure is taken
 
@@ -112,6 +112,6 @@ here.
   3 of 10 segments). Round 2 changed three things together, the poll of the core's figure (20 ms to 5 ms), the files
   of one video fetched at a time (1 to 4) and the way the JavaScript proxy's figure is taken; their effects were not
   measured apart.
-- With the thread busy the core is still slower than the JavaScript proxy on iOS for prefetch speed (the \`no\`
-  rows of the bar). The idle rows are the bar.
+- With the thread busy the figures of three repetitions can differ several times over, so a `no` in a busy row of
+  the bar is a result of that run and not a settled finding. The idle rows are the bar.
 - Not measured: a real phone, the oldest supported systems, memory, and playback start time. No gain is claimed.
