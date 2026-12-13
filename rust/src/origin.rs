@@ -263,6 +263,9 @@ impl Origin {
         let mut base = headers;
         let rules = crate::originheaders::current();
         let mut hops = 0;
+        // After a hop from https to http nothing the rules or the caller gave is
+        // sent any more.
+        let mut downgraded = false;
         loop {
             // The address written as such is not looked up, here or after a
             // redirect.
@@ -274,7 +277,7 @@ impl Origin {
                 return Err(OriginError::VerifierNotReady);
             }
             let mut sent = base.clone();
-            if let (Some(rules), Some(host)) = (&rules, url.host_str()) {
+            if let (Some(rules), Some(host), false) = (&rules, url.host_str(), downgraded) {
                 rules.apply(host, &mut sent);
             }
             let answer = self
@@ -309,7 +312,8 @@ impl Origin {
             }
             hops += 1;
             let next = parse(next.as_str())?;
-            if next.host_str() != url.host_str() || next.port() != url.port() {
+            downgraded |= crate::hop::downgrades(&url, &next);
+            if downgraded || !crate::hop::same_origin(&url, &next) {
                 for name in [AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION, WWW_AUTHENTICATE] {
                     base.remove(name);
                 }

@@ -6,6 +6,7 @@
 pub mod cache_name;
 mod download;
 pub use download::save_total;
+mod hop;
 pub mod index;
 pub mod keyrules;
 pub mod log;

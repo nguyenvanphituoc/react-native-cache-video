@@ -36,7 +36,9 @@ internal object FileSystemOps {
   fun list(path: String, promise: Promise) = run(promise) {
     val folder = file(path)
     val children = folder.listFiles() ?: throw NotFound("not a folder: $path")
-    JSONArray(children.map { statOf(it) }).toString()
+    // A child that is gone between the listing and its stat is left out, as on
+    // iOS: only a missing folder rejects.
+    JSONArray(children.mapNotNull { child -> try { statOf(child) } catch (e: NotFound) { null } }).toString()
   }
 
   fun mkdir(path: String, promise: Promise) = run(promise) {
