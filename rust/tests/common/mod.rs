@@ -14,6 +14,8 @@ use rncv_core::cache_name;
 use rncv_core::origin::Origin;
 use rncv_core::server::{Cache, Server};
 
+pub mod videos;
+
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// An origin that answers every request with what `handler` writes.
