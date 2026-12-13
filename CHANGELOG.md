@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1
+
+Patch release. **No change to the public API or to behaviour.**
+
+- **Internal refactor.** The TypeScript, Rust, native and test files are split so none is over 300 lines. A check (`scripts/lint/max-lines.mjs`) and a documentation link check (`scripts/lint/doc-links.mjs`) now run in `yarn lint`.
+- **GitHub Packages.** The release workflow also publishes the same build to GitHub Packages as `@nguyenvanphituoc/react-native-cache-video`, after the npm publish. npm stays the main source; see the README for the `.npmrc` the mirror needs.
+- **Landing page.** A project page is published with GitHub Pages from `site/`.
+
 ## 0.7.0
 
 Minor release. **The Rust core is now the default engine**, so an app that passes `delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` or a custom policy class gets `OPTION_REMOVED` unless it sets `legacyJsProxy: true` (deprecated); see `docs/migration-rust-core.md`. An app that stores a proxy address must also resolve it again (see the upgrade note). The JavaScript proxy has no secret and no authentication; the core has a secret of each start.
