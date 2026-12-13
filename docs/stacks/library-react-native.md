@@ -367,7 +367,6 @@ Remove a row once it is fixed.
 | `IOC-03`, `IOC-08` | `useProxyCacheProvider.tsx` builds a `CacheManager` on every render, which stops the running server |
 | `OBS-04` | server state stays `ready` after that stop |
 | `LIBRARY-06` | `example/` Android Release blocks `127.0.0.1`; `README.md` documents the permission for Expo only |
-| `VER-MOB-05` | `example/` launches on the newest iOS simulator since the scene life cycle fix (checked 2026-12-13); `example-expo/` has not been launched there since, so the row stays until it is |
 | `LIBRARY-07` | the package ships `src/__mock__/` and `usePrefetch.test` files |
 | `DEP-01` | application code imports `src/Libs/` directly; interfaces are only partly in place |
 | `DEP-04`, `LIBRARY-01` | no boundary check and no API report |
