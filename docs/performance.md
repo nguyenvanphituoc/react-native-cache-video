@@ -8,18 +8,18 @@ repetitions. **These are virtual devices; they say nothing about a phone, and no
 
 | measurement (platform, thread) | JavaScript proxy | Rust core |
 |---|---|---|
-| time to first byte, Android idle (ms) | 32 | 31 |
+| time to first byte, Android idle (ms) | 32 | 17 |
 | time to first byte, iOS idle (ms) | 34 | 17 |
-| time to first byte, Android busy (ms) | 20 | 21 |
+| time to first byte, Android busy (ms) | 20 | 20 |
 | time to first byte, iOS busy (ms) | 20 | 19 |
-| prefetch, Android idle (segments/s) | 93.8 | 344.8 |
+| prefetch, Android idle (segments/s) | 100 | 625 |
 | prefetch, iOS idle (segments/s) | 68.2 | 303 |
-| prefetch, Android busy (segments/s) | 214.3 | 555.6 |
+| prefetch, Android busy (segments/s) | 150 | 526.3 |
 | prefetch, iOS busy (segments/s) | 187.5 | **125** |
 
-Where the core is worse (Android busy time to first byte, iOS busy prefetch) the report says so. The two
+Where the core is worse (iOS busy prefetch) the report says so. Android was measured again on 2026-12-13, iOS on 2026-12-12; one repetition of the busy JavaScript-proxy prefetch on Android ran at 31 segments/s against 150 and 167 in the others, so small differences between runs are noise. The two
 prefetch runs were not like for like: the JavaScript proxy wrote 3 of 10 segments. The eviction round trip is
-about 300 ms with the core, against a 2000 ms timeout before the core applies its own policy. The figures and
+about 216 ms on Android and 49 ms on iOS with the core, against a 2000 ms timeout before the core applies its own policy. The figures and
 their method are in [`baseline/rust-only-perf.md`](baseline/rust-only-perf.md); the cells of the
 device matrix are in [`baseline/rust-only-matrix.md`](baseline/rust-only-matrix.md).
 

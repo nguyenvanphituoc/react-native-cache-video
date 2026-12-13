@@ -7,7 +7,7 @@ each launch is in `artifacts/acceptance/<run>-rust-compare-<platform>/`. Every f
 labelled so: it says nothing about a phone. A cell that could not be run is `not accepted` with the reason, never a
 figure.
 
-Android: measured 2026-12-12. iOS: measured 2026-12-12.
+Android: measured 2026-12-13. iOS: measured 2026-12-12 (not measured again on 2026-12-13: the app did not launch on the simulator).
 
 ## Figures
 
@@ -16,17 +16,17 @@ A figure is the median of 3 repetitions in one launch; each repetition empties t
 | measurement | platform | engine | thread | figure | unit | runs | label |
 |---|---|---|---|---|---|---|---|
 | time to first byte | android | js | idle | 32 | ms | 3 | virtual-device |
-| time to first byte | android | core | idle | 31 | ms | 3 | virtual-device |
+| time to first byte | android | core | idle | 17 | ms | 3 | virtual-device |
 | time to first byte | android | js | busy | 20 | ms | 3 | virtual-device |
-| time to first byte | android | core | busy | 21 | ms | 3 | virtual-device |
+| time to first byte | android | core | busy | 20 | ms | 3 | virtual-device |
 | time to first byte | ios | js | idle | 34 | ms | 3 | virtual-device |
 | time to first byte | ios | core | idle | 17 | ms | 3 | virtual-device |
 | time to first byte | ios | js | busy | 20 | ms | 3 | virtual-device |
 | time to first byte | ios | core | busy | 19 | ms | 3 | virtual-device |
-| prefetch speed | android | js | idle | 93.8 | segments/s | 3 | virtual-device |
-| prefetch speed | android | core | idle | 344.8 | segments/s | 3 | virtual-device |
-| prefetch speed | android | js | busy | 214.3 | segments/s | 3 | virtual-device |
-| prefetch speed | android | core | busy | 555.6 | segments/s | 3 | virtual-device |
+| prefetch speed | android | js | idle | 100 | segments/s | 3 | virtual-device |
+| prefetch speed | android | core | idle | 625 | segments/s | 3 | virtual-device |
+| prefetch speed | android | js | busy | 150 | segments/s | 3 | virtual-device |
+| prefetch speed | android | core | busy | 526.3 | segments/s | 3 | virtual-device |
 | prefetch speed | ios | js | idle | 68.2 | segments/s | 3 | virtual-device |
 | prefetch speed | ios | core | idle | 303 | segments/s | 3 | virtual-device |
 | prefetch speed | ios | js | busy | 187.5 | segments/s | 3 | virtual-device |
@@ -40,12 +40,12 @@ of the script.
 
 | measurement | platform | thread | js proxy | core | meets the bar | note |
 |---|---|---|---|---|---|---|
-| time to first byte | android | idle | 32 | 31 | yes |  |
-| time to first byte | android | busy | 20 | 21 | no | the core is worse here: the report does not claim otherwise |
+| time to first byte | android | idle | 32 | 17 | yes |  |
+| time to first byte | android | busy | 20 | 20 | yes |  |
 | time to first byte | ios | idle | 34 | 17 | yes |  |
 | time to first byte | ios | busy | 20 | 19 | yes |  |
-| prefetch speed | android | idle | 93.8 | 344.8 | yes |  |
-| prefetch speed | android | busy | 214.3 | 555.6 | yes |  |
+| prefetch speed | android | idle | 100 | 625 | yes |  |
+| prefetch speed | android | busy | 150 | 526.3 | yes |  |
 | prefetch speed | ios | idle | 68.2 | 303 | yes |  |
 | prefetch speed | ios | busy | 187.5 | 125 | no | the core is worse here: the report does not claim otherwise |
 
@@ -57,9 +57,9 @@ two rows of a pair do not write the same number of files. The last column is how
 
 | platform | engine | thread | segments written | segments listed | call returned after (ms) |
 |---|---|---|---|---|---|
-| android | js | idle | 3 | 10 | 28 |
-| android | core | idle | 10 | 10 | 0 |
-| android | js | busy | 3 | 10 | 12 |
+| android | js | idle | 3 | 10 | 27 |
+| android | core | idle | 10 | 10 | 1 |
+| android | js | busy | 3 | 10 | 17 |
 | android | core | busy | 10 | 10 | 0 |
 | ios | js | idle | 3 | 10 | 40 |
 | ios | core | idle | 10 | 10 | 0 |
@@ -75,7 +75,7 @@ here.
 
 | platform | figure | unit | runs | label | timeout | more than half the timeout |
 |---|---|---|---|---|---|---|
-| android | 159 | ms | 3 | virtual-device | 2000 | no |
+| android | 216 | ms | 3 | virtual-device | 2000 | no |
 | ios | 49 | ms | 3 | virtual-device | 2000 | no |
 
 ## How each figure is taken
