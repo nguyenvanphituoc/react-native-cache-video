@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ImageBackground } from 'react-native';
+import { ImageBackground, StyleSheet } from 'react-native';
 import { useAsyncCache, useIsForeground } from 'react-native-cache-video';
 import Video from 'react-native-video';
 
@@ -24,7 +24,7 @@ function Component(
 
   return (
     <ImageBackground
-      style={[{ flex: 1 }]}
+      style={styles.fill}
       source={{
         uri: thumb,
       }}
@@ -32,7 +32,7 @@ function Component(
       {cachedVideoUrl && (
         <Video
           ignoreSilentSwitch="ignore"
-          style={[{ flex: 1, opacity: shouldDisplay ? 1 : 0 }]}
+          style={shouldDisplay ? styles.fill : styles.hidden}
           resizeMode="cover"
           paused={!isForeground}
           onLoad={() => setDisplay(true)}
@@ -46,5 +46,10 @@ function Component(
     </ImageBackground>
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  hidden: { flex: 1, opacity: 0 },
+});
 
 export default React.forwardRef(Component);
