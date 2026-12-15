@@ -368,7 +368,6 @@ Remove a row once it is fixed.
 | `IOC-03` | `useProxyCacheProvider.tsx` builds a `CacheManager` when the module is imported (the default context) |
 | `DEP-01` | application code imports `src/Libs/` directly; interfaces are only partly in place |
 | `DEP-04`, `LIBRARY-01` | no boundary check and no API report |
-| `LNT-05` | lint passes with 12 warnings (`no-inline-styles` in `example/`, `no-void` in one test) |
 | typecheck | the root `tsconfig.json` excludes `example-expo/`, so CI never type-checks it (it passes by hand) |
 | `DOM-01` | `PreCacheProvider.ts` has two empty `TODO` branches (HLS playlist already cached; waiting for download) |
 | limit | the first seek on a large `.mp4` that is not cached waits for the whole download and can hold about twice the file in memory; see [performance.md](../performance.md) |
