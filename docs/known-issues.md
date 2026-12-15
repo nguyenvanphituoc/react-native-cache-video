@@ -15,7 +15,18 @@ Current, verified against the code — not a wish list. Open items of the Rust c
 - **`cancelDownload` fidelity is unverified on real iOS devices.** Cancellation
   is correct at the library's own seam; whether the underlying transfer actually stops is untested
   on hardware.
-- **Android error-path behaviour is unverified on hardware** since the base64 fix.
+- **Android error-path behaviour is unverified on hardware.** Since 0.8.0 downloads use the library's own
+  file system and download code; the error paths were checked on an emulator only.
+- **Real phones and the oldest supported systems (iOS 15.1, Android API 24) were never run**, so those
+  cells are `not accepted`. See [Performance and what is not measured](performance.md).
+- **The first seek on a large `.mp4` that is not cached waits for the whole download**, and a ranged read
+  of an uncached MP4 can hold about twice the file in memory (measured on a Mac process only).
+- **Prefetch of a master playlist follows only its first variant**, so a separate audio rendition is not
+  cached by prefetch. `prefetch.runInBackground` has no effect: the provider stops the server in the
+  background.
+- **Index mode of the Rust core:** `getCachedFile()` returns `undefined` (use `getCachedFileAsync()`), no
+  `HIT` status is emitted, and index work grows with the square of the file count, so keep a cache to a
+  few thousand files.
 
 ## Known bugs
 

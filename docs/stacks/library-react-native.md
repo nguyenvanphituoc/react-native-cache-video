@@ -65,7 +65,7 @@ Check external tool syntax with the tool's help command before first use.
 | Public API report | API Extractor | *to build* |
 | Git hooks and commit messages | Lefthook, commitlint | present |
 | Tests | Jest with manual mocks | present |
-| Device verification | `xcrun simctl`, `adb`, shell scripts | *to build* |
+| Device verification | `xcrun simctl`, `adb`, shell scripts | partly: `scripts/acceptance/` holds the scripts (`release-cells.sh`, `local/android.sh`, `rust-*.sh`) |
 
 Why (`STK-03`, selection criteria): keep the tools the repository already uses; add a tool only where
 a MUST rule has no automatic check today. A library must not push extra runtime dependencies onto its
@@ -78,8 +78,8 @@ No folder is moved. Layers are assigned to what exists:
 | Layer | Folders and files |
 |---|---|
 | Core (domain) | `src/Utils/`, `src/types/`, `src/user-defined-guard/` |
-| Application | `src/ProxyCacheManager.ts`, `src/Provider/` |
-| Infrastructure | `src/Libs/`, `src/NativeCacheVideoHttpProxy.ts`, `ios/`, `android/` |
+| Application | `src/ProxyCacheManager.ts`, `src/CacheManagerParts/`, `src/Provider/` |
+| Infrastructure | `src/Libs/` (including `src/Libs/rustCore/`), `src/NativeCacheVideoHttpProxy.ts`, `ios/`, `android/`, `rust/` |
 | Presentation (React interface) | `src/Hooks/`, `src/index.tsx` |
 | Composition root | `CacheManagerProvider` and the `CacheManager` constructor |
 
@@ -159,7 +159,7 @@ No folder is moved. Layers are assigned to what exists:
 | `yarn test` | Jest | present |
 | `yarn build` | library, types and config plugin | present as `yarn prepare` |
 | `yarn doctor` | checks the tools in section 8 | *to build* |
-| `yarn accept:reset` / `accept:run` / `accept:report` | section 8 | *to build* |
+| `yarn accept:reset` / `accept:run` / `accept:report` | section 8 | *to build* as yarn commands; the scripts they would wrap are in `scripts/acceptance/` |
 
 ### Environment, observability, stack
 
@@ -353,7 +353,7 @@ Criteria → failing check → code → Release build of both apps → `accept:r
   only checked for content covered by system bars.
 - **`VER-MOB-01` on real devices** — optional; simulator and emulator are mandatory.
 
-## 10. Known gaps in this repository (found 2026-12-07)
+## 10. Known gaps in this repository (found 2026-12-07, checked again 2026-12-15)
 
 Remove a row once it is fixed.
 
@@ -361,15 +361,17 @@ Remove a row once it is fixed.
 |---|---|
 | `LIBRARY-09` | `.yarnrc.yml` sets `nmHoistingLimits: workspaces`, so each app has its own `node_modules` |
 | `LIBRARY-09` | root, `example/` and `example-expo/` each declare a different `react-native` version |
-| `LIBRARY-09` | `example/` Gradle settings and Xcode project hardcode `../node_modules/react-native` |
-| `LIBRARY-09` | root `@expo/config-plugins` is on a newer Expo release than `example-expo/` |
+| `LIBRARY-09` | `example/` Xcode project hardcodes `../node_modules/react-native` |
+| `LIBRARY-09` | root `@expo/config-plugins` is on a newer Expo release than `example-expo/` (not checked again on 2026-12-15) |
 | `LIBRARY-08` | CI builds Android Debug only, has no iOS build and never launches an app |
-| `IOC-03`, `IOC-08` | `useProxyCacheProvider.tsx` builds a `CacheManager` on every render, which stops the running server |
-| `OBS-04` | server state stays `ready` after that stop |
-| `LIBRARY-06` | `example/` Android Release blocks `127.0.0.1`; `README.md` documents the permission for Expo only |
-| `LIBRARY-07` | the package ships `src/__mock__/` and `usePrefetch.test` files |
+| `LIBRARY-08` | real phones and the oldest supported systems (iOS 15.1, Android API 24) were never run: `not accepted` |
+| `IOC-03` | `useProxyCacheProvider.tsx` builds a `CacheManager` when the module is imported (the default context) |
 | `DEP-01` | application code imports `src/Libs/` directly; interfaces are only partly in place |
 | `DEP-04`, `LIBRARY-01` | no boundary check and no API report |
-| `LNT-05` | lint passes with warnings |
-| `ENV-01` | `example/ios/Podfile.lock` pins an older library version |
-| typecheck | `example-expo/` fails `tsc` at `src/Provider/PrefetchWindow.ts` and CI never runs it |
+| `LNT-05` | lint passes with 12 warnings (`no-inline-styles` in `example/`, `no-void` in one test) |
+| typecheck | the root `tsconfig.json` excludes `example-expo/`, so CI never type-checks it (it passes by hand) |
+| `DOM-01` | `PreCacheProvider.ts` has two empty `TODO` branches (HLS playlist already cached; waiting for download) |
+| limit | the first seek on a large `.mp4` that is not cached waits for the whole download and can hold about twice the file in memory; see [performance.md](../performance.md) |
+| limit | prefetch of a master playlist follows only its first variant; `prefetch.runInBackground` has no effect |
+| limit | index mode: `getCachedFile()` returns `undefined`, no `HIT` status, index work grows with the square of the file count |
+| limit | the publish workflow that builds the binaries from the release tag has never run |
