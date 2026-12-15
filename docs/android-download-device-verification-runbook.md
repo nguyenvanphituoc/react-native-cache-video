@@ -45,9 +45,9 @@ with `{fileCache: true, path}` — the path `PreCacheProvider.prepareSourceMedia
   `.part` file is the unverified-partial marker across this whole runbook.
 - A way to throttle the connection for Step 3: Android Studio's emulator Extended Controls →
   Cellular → set a slow speed profile, or a physical device on a rate-limited Wi-Fi/proxy.
-- **iOS baseline for Step 4:** the same signed-CDN-URL fixture run through the existing iOS
-  `blob-util` path (`src/Libs/fileSystem.ts`'s `RNFetchBlob` usage), on any iOS device/simulator
-  with the app installed, to compare redirect/gzip outcomes against.
+- **iOS baseline for Step 4:** the same signed-CDN-URL fixture run through the iOS download (the
+  library's own `NSURLSession` download since 0.8.0), on any iOS device/simulator with the app
+  installed, to compare redirect/gzip outcomes against.
 
 ## Steps
 
@@ -88,12 +88,12 @@ evidence.
 ### 4. Redirect/gzip parity vs. a real signed CDN URL
 Using the signed-CDN-URL fixture (Prerequisites), run `prepareSourceMedia(<signed CDN URL>)` on
 Android through the new path and separately trigger the equivalent fetch on iOS through the
-existing `blob-util` path, for the same URL shape. Compare: (a) whether the redirect (if the
+iOS `NSURLSession` download, for the same URL shape. Compare: (a) whether the redirect (if the
 signed URL 30x-redirects to the actual object) is followed transparently on both platforms —
-OkHttp follows redirects by default, matching `blob-util`'s default; (b) whether a
+OkHttp follows redirects by default, as `NSURLSession` does; (b) whether a
 gzip-compressed origin response is transparently decompressed on both platforms before reaching
 the final cached file (OkHttp auto-decompresses gzip when no explicit `Accept-Encoding` header is
-sent, same as `blob-util`); (c) the final cached file's size/checksum matches between the two
+sent, as `NSURLSession` does); (c) the final cached file's size/checksum matches between the two
 platforms. Attach a side-by-side table of both platforms' outcomes (redirect followed: y/n; body
 decompressed: y/n; final checksum) as evidence.
 
