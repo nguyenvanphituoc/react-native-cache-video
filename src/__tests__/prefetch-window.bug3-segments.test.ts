@@ -66,7 +66,7 @@ describe('BUG-3 fix: prefetchHlsAsset registers its playlist via the PreCacheDel
         getDelegate: () => delegate,
       });
 
-      const result = await expect(
+      await expect(
         window.prefetchHlsAsset(PLAYLIST_URL, 1)
       ).resolves.toMatchObject({ status: 'settled', segmentsIngested: 1 });
 
@@ -74,7 +74,6 @@ describe('BUG-3 fix: prefetchHlsAsset registers its playlist via the PreCacheDel
       // the segment WAS written/promoted (repo.verifyAndPromote called for
       // it), but never registered — no owner entry exists to register under.
       expect(delegate.__store.get(ownerKey)).toBeUndefined();
-      void result;
     });
 
     it('bytes = 0 → registers without error, segmentPaths gains the path', async () => {

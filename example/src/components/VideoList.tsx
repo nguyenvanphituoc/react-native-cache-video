@@ -1,11 +1,23 @@
 import React, { useRef } from 'react';
-import { FlatList, Text, Dimensions, View } from 'react-native';
+import { FlatList, Text, Dimensions, View, StyleSheet } from 'react-native';
 import { usePrefetch } from 'react-native-cache-video';
 import VideoItem from './VideoItem'; // Assuming VideoItem is in the same directory
 // import { mediaJSON } from '../data/videos';
 import { mediaJSON } from '../data/streams';
 
 const dimension = Dimensions.get('window');
+
+const styles = StyleSheet.create({
+  list: { flex: 1 },
+  listContent: { flexGrow: 1 },
+  page: { flex: 1, height: dimension.height },
+  title: {
+    position: 'absolute',
+    alignSelf: 'center',
+    marginTop: 100,
+    color: 'green',
+  },
+});
 
 export default function VideoList() {
   const videos = mediaJSON?.categories?.[0]?.videos;
@@ -22,8 +34,8 @@ export default function VideoList() {
   return (
     <FlatList
       data={videos}
-      contentContainerStyle={{ flexGrow: 1 }}
-      style={{ flex: 1 }}
+      contentContainerStyle={styles.listContent}
+      style={styles.list}
       pagingEnabled
       keyExtractor={(item) => item.title}
       getItemLayout={(_data, index) => ({
@@ -47,7 +59,7 @@ export default function VideoList() {
         // preparing for list
       }}
       renderItem={({ item, index }) => (
-        <View style={{ flex: 1, height: dimension.height }}>
+        <View style={styles.page}>
           <VideoItem
             ref={(ref) => {
               videoRefs.current[index] = ref;
@@ -56,16 +68,7 @@ export default function VideoList() {
             thumb={item.thumb}
           />
           {/* <View style={{ backgroundColor: 'red', flex: 1 }} /> */}
-          <Text
-            style={{
-              position: 'absolute',
-              alignSelf: 'center',
-              marginTop: 100,
-              color: 'green',
-            }}
-          >
-            {item.title}
-          </Text>
+          <Text style={styles.title}>{item.title}</Text>
         </View>
       )}
     />

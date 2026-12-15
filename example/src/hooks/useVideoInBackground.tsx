@@ -1,7 +1,12 @@
 import React, { useCallback, useRef } from 'react';
+import { StyleSheet } from 'react-native';
 import { useAsyncCache } from 'react-native-cache-video';
 
 import Video from 'react-native-video';
+
+const styles = StyleSheet.create({
+  hidden: { width: 0, height: 0 },
+});
 
 export function useVideoInBackGround() {
   const playlistRef = useRef<string[]>([]);
@@ -55,7 +60,7 @@ export function useVideoInBackGround() {
           }
         }}
         source={{ uri: cachedVideoUrl }}
-        style={{ width: 0, height: 0 }}
+        style={styles.hidden}
         muted
       />
     );

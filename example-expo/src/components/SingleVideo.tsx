@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { DeviceEventEmitter, Image } from 'react-native';
+import { DeviceEventEmitter, Image, StyleSheet } from 'react-native';
 import {
   HLS_CACHING_RESTART,
   useAsyncCache,
@@ -26,7 +26,7 @@ function Component({ uri, thumb }: { uri: string; thumb: string }) {
   return cachedVideoUrl ? (
     <Video
       ignoreSilentSwitch="ignore"
-      style={[{ flex: 1 }]}
+      style={styles.fill}
       resizeMode="cover"
       paused={!isForeground}
       source={{
@@ -35,12 +35,16 @@ function Component({ uri, thumb }: { uri: string; thumb: string }) {
     />
   ) : (
     <Image
-      style={[{ flex: 1 }]}
+      style={styles.fill}
       source={{
         uri: thumb,
       }}
     />
   );
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+});
 
 export default Component;
