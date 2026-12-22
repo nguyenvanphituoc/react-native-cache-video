@@ -8,17 +8,22 @@ Current, verified against the code — not a wish list. Open items of the Rust c
 
 - **A ranged cache hit answers `200` when the total size was not saved.** See
   [Byte-range status](hls-and-ranges.md#byte-range-status).
-- **Sliding-window prefetch has not been run on a physical device.** The 2026-07-26 iOS smoke
-  symptom (playlists warming, first N segments never landing) *was* root-caused and fixed — see
-  [Master playlists](hls-and-ranges.md#master-playlists) — and verified end-to-end against a live CDN, but not yet
-  on real hardware with the library's own native download doing the I/O.
-- **`cancelDownload` fidelity is unverified on real iOS devices.** Cancellation
-  is correct at the library's own seam; whether the underlying transfer actually stops is untested
-  on hardware.
+- **Sliding-window prefetch has not been run on a physical Android phone.** It was run on a physical iPhone 11
+  (iOS 27.3, 2026-12-22) and on an Android emulator through the JavaScript proxy: files land, and a window slide
+  cancels in-flight work. Moving the window removes no file, because the code only cancels what leaves it; eviction
+  is left to the cache policy (see #49). The Rust-core prefetch path was not run this way. Android phone: #48.
+- **`cancelDownload` is verified on a physical iPhone but a partial file can stay behind.** On the iPhone 11 the
+  transfer stopped and the call rejected with `cancelled`, while a control download kept growing. One cancelled
+  download left its partial temp file in the app's `tmp/` folder, even after a relaunch; the cause is unknown (#50).
+  On Android it was checked on an emulator only.
 - **Android error-path behaviour is unverified on hardware.** Since 0.8.0 downloads use the library's own
   file system and download code; the error paths were checked on an emulator only.
-- **Real phones and the oldest supported systems (iOS 15.1, Android API 24) were never run**, so those
-  cells are `not accepted`. See [Performance and what is not measured](performance.md).
+- **Two of the four host-app cells have a result on a real phone.** `example/` and `example-expo/` Release builds
+  ran on a physical iPhone 11 (iOS 27.3, 2026-12-22): start, playback, cache growth, kill and reopen, background,
+  network loss. Both apps shared one app container there, so a cold start of `example-expo/` with an empty cache
+  was not shown. **Physical Android phones (#48) and the oldest supported systems, iOS 15.1 and Android API 24
+  (#47), were never run**, so those cells are `not accepted`. See
+  [Performance and what is not measured](performance.md).
 - **The first seek on a large `.mp4` that is not cached waits for the whole download**, and a ranged read
   of an uncached MP4 can hold about twice the file in memory (measured on a Mac process only).
 - **Prefetch of a master playlist follows only its first variant**, so a separate audio rendition is not
