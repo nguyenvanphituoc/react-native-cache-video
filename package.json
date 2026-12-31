@@ -37,7 +37,7 @@
     "example": "yarn workspace react-native-cache-video-example",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint \"**/*.{js,ts,tsx}\" && node scripts/lint/native-seam.mjs && node scripts/lint/max-lines.mjs && node scripts/lint/rust-mvc.mjs && node scripts/lint/doc-links.mjs && node scripts/lint/ci-check.mjs && node scripts/lint/removed-code.mjs --self-test && node scripts/lint/removed-code.mjs js && node scripts/lint/removed-code.mjs tests && node scripts/lint/removed-code.mjs native",
+    "lint": "eslint \"**/*.{js,ts,tsx}\" && node scripts/lint/native-seam.mjs && node scripts/lint/max-lines.mjs && node scripts/lint/rust-mvc.mjs && node scripts/lint/doc-links.mjs && node scripts/lint/ci-check.mjs && node scripts/lint/removed-code.mjs --self-test && node scripts/lint/removed-code.mjs js && node scripts/lint/removed-code.mjs tests && node scripts/lint/removed-code.mjs native && node scripts/lint/cells-check.mjs && node scripts/lint/release-docs.mjs --self-test && node scripts/lint/release-docs.mjs",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build lib plugin/build",
     "build:plugin": "tsc --project plugin/tsconfig.json",
     "prepare": "bob build && yarn build:plugin",

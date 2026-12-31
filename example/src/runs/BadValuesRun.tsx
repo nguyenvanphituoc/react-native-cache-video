@@ -7,7 +7,9 @@ import {
 } from 'react-native-cache-video';
 import { callWithBadValues } from '../components/BadValues';
 import { styles } from '../styles';
-import { ORIGIN, report, waitFor } from './common';
+import { ORIGIN, PRIVATE_HOSTS, report, waitFor } from './common';
+
+const CONFIG = { origin: { allowPrivateHosts: PRIVATE_HOSTS } };
 
 // The run of `scripts/acceptance/rust-bad-values.sh`: bad values to the core,
 // then one playlist through it to show that it still serves.
@@ -46,7 +48,7 @@ function BadValuesScenario() {
 
 export function BadValuesRun() {
   return (
-    <CacheManagerProvider rustPlayback>
+    <CacheManagerProvider config={CONFIG}>
       <SafeAreaView style={styles.screen}>
         <BadValuesScenario />
       </SafeAreaView>

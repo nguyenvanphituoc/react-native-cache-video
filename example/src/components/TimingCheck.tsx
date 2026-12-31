@@ -7,11 +7,12 @@ import {
   View,
 } from 'react-native';
 import {
+  KEY_PREFIX,
   RNCV_CACHE_STATUS,
   getServerState,
-  keyFor,
   subscribeServerState,
   useAsyncCache,
+  useProxyCacheManager,
   type ServerState,
 } from 'react-native-cache-video';
 import {
@@ -29,6 +30,7 @@ function TimingCheck({ uri }: { uri: string }) {
   const [server, setServer] = React.useState<ServerState>(getServerState);
   React.useEffect(() => subscribeServerState(setServer), []);
 
+  const { cacheManager } = useProxyCacheManager();
   const { setVideoPlayUrlBy, cachedVideoUrl } = useAsyncCache();
   React.useEffect(() => {
     if (server.status === 'ready') {
@@ -46,8 +48,10 @@ function TimingCheck({ uri }: { uri: string }) {
       return;
     }
     setView('loading');
+    // the status event names the key without its prefix
+    const { key } = await cacheManager.explainKey(uri);
     const next = await runTimingCheck(cachedVideoUrl, {
-      cacheKey: keyFor(uri),
+      cacheKey: key.slice(KEY_PREFIX.length + 1),
       fetchFn: fetchOnHeaders,
       now: () => Date.now(),
       onCacheStatus: (listener) => {
@@ -57,7 +61,7 @@ function TimingCheck({ uri }: { uri: string }) {
     });
     setOutcome(next);
     setView(next.ok ? 'success' : 'error');
-  }, [cachedVideoUrl, uri]);
+  }, [cacheManager, cachedVideoUrl, uri]);
 
   let readout = '';
   let readoutState: ViewState | 'empty' = view;

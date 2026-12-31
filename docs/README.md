@@ -4,12 +4,12 @@ Where to find what. The project overview, installation and usage scenarios are i
 
 ## For users
 
-- [configuration.md](configuration.md): every option of `CoreConfig`, the typed calls, key rules, provider and prefetch options
-- [security.md](security.md): what the local server does, what the Rust core adds, what it does not protect against
-- [hls-and-ranges.md](hls-and-ranges.md): how prefetch treats master playlists, and the byte-range status
-- [performance.md](performance.md): the Rust core against the JavaScript proxy, and what is not measured
-- [known-issues.md](known-issues.md): known limitations and the list of fixed bugs
-- [migration-rust-core.md](migration-rust-core.md): moving to the Rust core as the default engine
+- [configuration.md](configuration.md): every option of `CoreConfig`, the calls on the manager, key rules, provider and prefetch options
+- [security.md](security.md): what the local server does, what the core checks, what it does not protect against
+- [hls-and-ranges.md](hls-and-ranges.md): how prefetch treats master playlists, and byte ranges
+- [performance.md](performance.md): what was measured, and what was not
+- [known-issues.md](known-issues.md): known limitations
+- [migration-rust-core.md](migration-rust-core.md): upgrading from 0.8.1, and how to stay on it
 - [../CHANGELOG.md](../CHANGELOG.md): release history
 
 ## For contributors
@@ -23,8 +23,8 @@ Where to find what. The project overview, installation and usage scenarios are i
 
 ## Architecture
 
-- [architecture.md](architecture.md): how it works, flow diagrams, legacy modes, supported architecture
-- [architecture-diagrams.md](architecture-diagrams.md): the two engines, the control surface, and the path from React Native to native code
+- [architecture.md](architecture.md): how it works, the core's layout, flow diagrams, supported architecture
+- [architecture-diagrams.md](architecture-diagrams.md): the control surface, and the path from React Native to native code
 - [../rust/README.md](../rust/README.md): the Rust core
 
 ## History

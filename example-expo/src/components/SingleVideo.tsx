@@ -29,6 +29,7 @@ function Component({ uri, thumb }: { uri: string; thumb: string }) {
       style={styles.fill}
       resizeMode="cover"
       paused={!isForeground}
+      repeat
       source={{
         uri: cachedVideoUrl,
       }}

@@ -4,44 +4,19 @@ How prefetch treats master playlists, and which byte-range behaviours work.
 
 ## Master playlists
 
-
 Most real HLS URLs are **master** playlists: the body lists renditions (`#EXT-X-STREAM-INF`)
-pointing at *variant* playlists, and the actual `.ts` media is one level further down.
+pointing at *variant* playlists, and the actual media is one level further down.
 
-Prefetch descends that ladder. Given a master, it picks the **lowest advertised `BANDWIDTH`**
-rendition — the cheapest bet to place before the player has chosen one, and where HLS players
-conventionally start before adapting upward — then warms that variant's first `segmentCount`
-segments. Descent is exactly one level, guarded so a malformed self-referential ladder
-terminates instead of looping.
-
-> Before this landed, a master playlist's rendition URIs were mistaken for media segments, so
-> prefetching a typical stream downloaded five small `.m3u8` files and **no video at all**.
-> Verified against `https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8`: five variants, of which
-> the 240p rung resolves to 64 real `.ts` segments.
-
-A media (non-master) playlist is unaffected — it is used directly, with a single fetch.
+Prefetch follows **the first variant** of a master playlist and fetches the first `prefetch.segmentCount`
+segments of it (3 by default), with the `EXT-X-MAP` file when the playlist has one. The other variants and a
+separate audio rendition are not fetched ahead; the player's own requests cache them.
 
 ## Byte-range status
 
-
-`main` used to forward the player's `Range` header to origin and read/write at a range-suffixed
-path. That regressed, and this release restores it:
-
-| Behaviour | Status |
-|---|---|
-| `Range` header forwarded to origin | ✅ |
-| Response body is the ranged bytes, not the whole file | ✅ |
-| Cached at the range-suffixed path (next identical range is a disk hit) | ✅ |
-| Origin's status code passed through (`206` instead of a hard-coded `200`) | ✅ |
-| `Content-Range` returned to the player | ✅ |
-| A **cache hit** on a ranged request answers `206` with `Content-Range` | ✅ see below |
-
-Returning `Content-Range` required a native change: `respond` previously took
-`(requestId, code, type, body)` with no header channel on either platform, so no response header
-could be returned from JS at all. It now takes an optional fifth `headersJson` argument, which
-both platforms parse defensively — a malformed payload costs the headers, never the response.
-
-> **When a ranged hit answers `200`.** The total size seen on the first fetch is saved in the cache
-> registry, which is written to disk when the server stops (for example when the app goes to the
-> background) or the memory cache is disabled. A segment with no saved total, such as one cached just
-> before the app was killed, is served as `200` without `Content-Range`.
+- A `Range` request is answered `206` with `Content-Range`, from the cached file or from a download that is
+  still running. A range that has not arrived yet waits for those bytes.
+- A range that starts at or past the length of the file is answered `416`.
+- When the origin does not say how long the file is, a range waits for the end of the download, because a `206`
+  names the total.
+- `EXT-X-BYTERANGE` playlists work: the parts are cut from the ranges the player asks for.
+- A download that fails while a range is waiting ends that answer short; it is never filled with zeros.
