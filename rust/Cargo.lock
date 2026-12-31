@@ -618,6 +618,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jni",
+ "libc",
  "rcgen",
  "reqwest",
  "rncv_core",

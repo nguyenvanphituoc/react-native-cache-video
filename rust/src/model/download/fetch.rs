@@ -1,18 +1,17 @@
-//! A download in progress, as its readers see it.
+//! The one task of a download: it asks the origin, passes the body on and
+//! keeps the file when it arrived whole.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hyper::body::Bytes;
 use hyper::{HeaderMap, Method, StatusCode};
-use tokio::sync::watch;
 
 use super::answered::{is_page, too_large, Answered};
 use super::disk::{name_of, temp_path};
 use super::range::is_mp4;
+use super::serve::{Download, Feed};
 use super::totals::{save_total, totals};
 use super::ORIGIN_ERROR;
 use crate::model::log_ring as log;
@@ -21,21 +20,12 @@ use crate::model::policy::cache_name::Part;
 use crate::model::registry::Writing;
 use crate::model::Core;
 
-/// One download, as its readers see it.
-#[derive(Default)]
-pub(crate) struct Progress {
-    pub head: Option<Result<Answered, (StatusCode, String)>>,
-    pub chunks: Vec<Bytes>,
-    /// `Some(false)` when the body did not arrive whole.
-    pub end: Option<bool>,
-}
-
 /// The downloads in progress, by the file they will become.
 #[derive(Default)]
-pub(crate) struct Flights(Mutex<HashMap<PathBuf, watch::Receiver<Progress>>>);
+pub(crate) struct Flights(Mutex<HashMap<PathBuf, Download>>);
 
 impl Flights {
-    pub fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, watch::Receiver<Progress>>> {
+    pub fn lock(&self) -> MutexGuard<'_, HashMap<PathBuf, Download>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -58,7 +48,7 @@ pub(crate) async fn fetch(
     part: Option<Part>,
     address: String,
     headers: HeaderMap,
-    progress: watch::Sender<Progress>,
+    feed: Feed,
     request: u64,
 ) {
     let answer = listed
@@ -88,16 +78,18 @@ pub(crate) async fn fetch(
         (_, failure) => {
             // Unlisted first, so that a request after this one tries again.
             drop(listed);
-            progress.send_modify(|p| p.head = failure.map(Err));
+            if let Some(failure) = failure {
+                feed.head(Err(failure));
+            }
             return;
         }
     };
     let answered = Answered::of(&answer);
-    progress.send_modify(|p| p.head = Some(Ok(answered.clone())));
-
     let temp = temp_path(&listed.file);
-    // `None` once the disk fails: the players still get their bytes.
-    let mut disk = File::create(&temp).ok();
+    // A disk that takes nothing only means nothing is kept: the players still
+    // get their bytes.
+    feed.open(&temp);
+    feed.head(Ok(answered.clone()));
     let mut received = 0u64;
     let ended = loop {
         match answer.chunk().await {
@@ -106,16 +98,13 @@ pub(crate) async fn fetch(
                 if received > limit {
                     break false;
                 }
-                if disk.as_mut().is_some_and(|f| f.write_all(&chunk).is_err()) {
-                    disk = None;
-                }
-                progress.send_modify(|p| p.chunks.push(chunk));
+                feed.push(chunk).await;
             }
             Ok(None) => break true,
             Err(_) => break false,
         }
     };
-    let mut keep = ended && disk.is_some();
+    let mut keep = ended && feed.on_disk();
     // An empty MP4 is served and not kept.
     if received == 0 && is_mp4(&listed.core, &address) {
         keep = false;
@@ -134,7 +123,6 @@ pub(crate) async fn fetch(
             None => keep = false,
         },
     }
-    drop(disk);
     let write = || fs::rename(&temp, &listed.file).is_ok();
     let kept = keep
         && match (&listed.writing, name_of(&listed.file)) {
@@ -154,5 +142,5 @@ pub(crate) async fn fetch(
         ),
     );
     drop(listed);
-    progress.send_modify(|p| p.end = Some(ended));
+    feed.end(ended);
 }

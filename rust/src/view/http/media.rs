@@ -12,10 +12,10 @@ use hyper::header::{
     HeaderValue, ACCEPT_RANGES, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
 };
 use hyper::{Response, StatusCode};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
-use super::{channel_body, full, set, text, Body, BoxError, Chunk};
-use crate::model::download::{Progress, ORIGIN_ERROR};
+use super::{channel_body, set, text, Body, BoxError, Chunk};
+use crate::model::download::Reader;
 use crate::model::index::Hold;
 use crate::model::policy::cache_name;
 
@@ -44,14 +44,6 @@ pub(crate) fn partial(
 ) -> Response<Body> {
     let mut response = from_file(file, to - from + 1, kind);
     part_headers(&mut response, from, to, total);
-    response
-}
-
-/// The same answer as `partial`, for a file that was held in memory.
-pub(crate) fn slice(body: Bytes, first: u64, last: u64) -> Response<Body> {
-    let size = body.len() as u64;
-    let mut response = full(body.slice(first as usize..=last as usize));
-    part_headers(&mut response, first, last, size);
     response
 }
 
@@ -129,49 +121,16 @@ impl HttpBody for Held {
     }
 }
 
-/// The answer of one reader of a download.
-pub(crate) async fn follow(
-    mut progress: watch::Receiver<Progress>,
-    kind: &'static str,
-) -> Response<Body> {
-    let head = match progress.wait_for(|p| p.head.is_some()).await {
-        Ok(p) => p.head.clone(),
-        Err(_) => None,
-    };
-    let answered = match head {
-        Some(Ok(answered)) => answered,
-        Some(Err((status, message))) => return text(status, &message),
-        None => return text(StatusCode::BAD_GATEWAY, ORIGIN_ERROR),
+/// The answer of one reader of a whole download.
+pub(crate) async fn follow(mut reader: Reader, kind: &'static str) -> Response<Body> {
+    let answered = match reader.head().await {
+        Ok(answered) => answered,
+        Err((status, message)) => return text(status, &message),
     };
 
-    let (sender, body) = channel_body();
     // The client drops the length of an answer that comes in chunks.
     let length = answered.announced;
-    tokio::spawn(async move {
-        let mut next = 0;
-        loop {
-            let (chunk, end) = {
-                let p = progress.borrow_and_update();
-                (p.chunks.get(next).cloned(), p.end)
-            };
-            if let Some(chunk) = chunk {
-                if sender.send(Ok(chunk)).await.is_err() {
-                    return;
-                }
-                next += 1;
-                continue;
-            }
-            match end {
-                Some(true) => return,
-                None if progress.changed().await.is_ok() => continue,
-                // An error body ends the connection: a short transfer.
-                _ => break,
-            }
-        }
-        let _ = sender.send(Err("rncv-core: origin cut off".into())).await;
-    });
-
-    let mut response = Response::new(body);
+    let mut response = Response::new(streamed(reader, u64::MAX));
     *response.status_mut() = answered.status;
     set(&mut response, CONTENT_TYPE, kind);
     if let Some(length) = length {
@@ -186,6 +145,40 @@ pub(crate) async fn follow(
         response.headers_mut().insert(CONTENT_RANGE, range);
     }
     response
+}
+
+/// The 206 answer for the bytes `first` to `last` of a download of `total`
+/// bytes, sent as they arrive. The reader stands at `first`.
+pub(crate) fn following(
+    reader: Reader,
+    first: u64,
+    last: u64,
+    total: u64,
+    kind: &'static str,
+) -> Response<Body> {
+    let mut response = Response::new(streamed(reader, last + 1));
+    set(&mut response, CONTENT_TYPE, kind);
+    response
+        .headers_mut()
+        .insert(CONTENT_LENGTH, HeaderValue::from(last - first + 1));
+    part_headers(&mut response, first, last, total);
+    response
+}
+
+/// A body of what `reader` gives before `until`.
+fn streamed(mut reader: Reader, until: u64) -> Body {
+    let (sender, body) = channel_body();
+    tokio::spawn(async move {
+        while let Some(piece) = reader.next(until).await {
+            // An error body ends the connection: a short transfer.
+            let chunk = piece.map_err(|()| "rncv-core: origin cut off".into());
+            let failed = chunk.is_err();
+            if sender.send(chunk).await.is_err() || failed {
+                return;
+            }
+        }
+    });
+    body
 }
 
 /// The origin's answer as it arrives, cut off after `limit` bytes.
