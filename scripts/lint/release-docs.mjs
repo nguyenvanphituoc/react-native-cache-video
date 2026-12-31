@@ -8,6 +8,8 @@
 // - docs/configuration.md lists every option of `CoreConfig`.
 // - README.md and docs/*.md name a removed option or export only to say it is
 //   removed: on the same line, or under a heading that says so.
+// - the documents of `SAYS` say what an app would otherwise get wrong, and
+//   README.md does not count one HLS video as one entry.
 //
 // `--root <dir>` names another tree to check.
 import { execFileSync } from 'node:child_process';
@@ -54,6 +56,16 @@ const REMOVED = [
 ];
 const SAYS_REMOVED =
   /\b(removed|refused|no longer|is gone|are gone)\b|OPTION_REMOVED/i;
+// sentence: the documents that must each have it (wrapped over lines or not)
+const SAYS = {
+  'neither the `react-native-cache-video-` prefix nor the file extension':
+    'docs/known-issues.md docs/configuration.md docs/migration-rust-core.md',
+  'a master playlist and each variant played count as separate entries':
+    'README.md docs/configuration.md docs/known-issues.md',
+  'byte-range HLS video is fetched whole, whatever `segmentCount` is':
+    'docs/hls-and-ranges.md docs/known-issues.md',
+};
+const ONE_ENTRY = /one HLS video is one entry|evicted as one whole asset/i;
 
 // Every option of the `CoreConfig` type, as `section.option` or `option`.
 export function configOptions(types) {
@@ -140,6 +152,15 @@ export function checkTree(root) {
     }
   }
 
+  for (const [sentence, files] of Object.entries(SAYS)) {
+    for (const file of files.split(' ')) {
+      if (!read(file).replace(/\s+/g, ' ').includes(sentence))
+        problems.push(`${file}: does not say "${sentence}"`);
+    }
+  }
+  if (ONE_ENTRY.test(read('README.md')))
+    problems.push('README.md: counts one HLS video as one entry');
+
   let documents = [];
   try {
     documents = readdirSync(join(root, 'docs'))
@@ -167,6 +188,7 @@ function check() {
 const GOOD_DOC = `# Title
 The one configuration. Layout: ${LAYERS.join(', ')}.
 Stay on the old version: \`npm install ${PIN}\`.
+${Object.keys(SAYS).join('.\n')}.
 `;
 const GOOD_TYPES = `export interface CoreConfig {
   cache?: {
@@ -192,8 +214,10 @@ const GOOD_TREE = {
 legacyJsProxy: true
 \`\`\`
 `,
-  'docs/configuration.md':
-    '`cache.maxVideos` `cache.chooseVictims` `keyRules`\nThe `devMode` property is refused.\n',
+  'docs/configuration.md': `${GOOD_DOC}\`cache.maxVideos\` \`cache.chooseVictims\` \`keyRules\`
+The \`devMode\` property is refused.\n`,
+  'docs/known-issues.md': GOOD_DOC,
+  'docs/hls-and-ranges.md': GOOD_DOC,
   [TYPES]: GOOD_TYPES,
 };
 
@@ -251,6 +275,20 @@ function selfTest() {
       changed(file, PIN, 'the old version'),
       `${file}: does not say how to pin`,
     ]),
+    ...Object.entries(SAYS).flatMap(([sentence, files]) =>
+      files
+        .split(' ')
+        .map((file) => [
+          `REQ-34.6 to 34.8 ${file} without "${sentence}"`,
+          changed(file, sentence, ''),
+          `${file}: does not say "${sentence}"`,
+        ])
+    ),
+    [
+      'REQ-34.7 one HLS video counted as one entry',
+      added('README.md', 'One HLS video is one entry.'),
+      'README.md: counts one HLS video as one entry',
+    ],
     [
       'a document without the core layout',
       changed('README.md', 'rust/src/view', 'the views'),

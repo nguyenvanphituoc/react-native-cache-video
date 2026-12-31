@@ -222,11 +222,15 @@ public surface keeps one configuration. The design is in
 | REQ-33.4 | REQ-33 | state | `example-expo` Release on an Android emulator, killed and reopened offline | the cached video plays | bash scripts/acceptance/release-cells.sh expo-android | round |  |  |
 | REQ-33.5 | REQ-33 | failure | a cell script given an unknown cell name | exit code 2 | node scripts/lint/cells-check.mjs |  |  |  |
 | REQ-33.6 | REQ-33 | happy | the Android themes of both host apps on a light screen background | the status bar is set to dark icons (`windowLightStatusBar`), so its clock and icons are readable | node scripts/lint/cells-check.mjs | | | |
+| REQ-33.7 | REQ-33 | state | a demo screen that listens for `RNCV_CACHE_STATUS`, whose key is the bare hash, while `explainKey` gives prefix, hash and extension; on MPEG-TS, switching source and back left the line at `cache: -` | `CacheControls` of both host apps and `TimingCheck` compare with prefix and extension removed | node scripts/lint/cells-check.mjs | | | |
 | REQ-34.1 | REQ-34 | happy | the three documents | they name the one configuration, the core layout and pinning `0.8.1` | node scripts/lint/release-docs.mjs |  |  |  |
 | REQ-34.2 | REQ-34 | boundary | every option of the configuration type | each appears in the configuration document | node scripts/lint/release-docs.mjs |  |  |  |
 | REQ-34.3 | REQ-34 | invalid | a document naming a removed option as usable | the check exits non-zero | node scripts/lint/release-docs.mjs --self-test |  |  |  |
 | REQ-34.4 | REQ-34 | state |  |  | n/a: documents hold no state |  |  |  |
 | REQ-34.5 | REQ-34 | failure | a document missing the pinning instruction | the check exits non-zero | node scripts/lint/release-docs.mjs --self-test |  |  |  |
+| REQ-34.6 | REQ-34 | happy | a developer matching an `RNCV_CACHE_STATUS` key with `explainKey(url).key` | the known-issues, configuration and migration documents say the event key has neither the prefix nor the extension | node scripts/lint/release-docs.mjs |  |  |  |
+| REQ-34.7 | REQ-34 | boundary | `cache.maxVideos` 5 and an adaptive HLS video: after MP4, `master` and a second master video, `master` no longer played offline | the README, configuration and known-issues documents say a master playlist and each variant played count as separate entries | node scripts/lint/release-docs.mjs |  |  |  |
+| REQ-34.8 | REQ-34 | boundary | prefetch of a byte-range HLS video: the origin logs one request for the whole media file, with no `Range` | the HLS-and-ranges and known-issues documents say such a video is fetched whole whatever `segmentCount` is | node scripts/lint/release-docs.mjs |  |  |  |
 
 ## Flows
 

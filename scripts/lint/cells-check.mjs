@@ -5,6 +5,9 @@
 // Also fails when a host app's Android theme does not ask for dark status bar
 // icons: both apps draw light screens, and the clock would be white on white.
 //
+// And when a demo screen compares the key of a cache status event, the bare
+// hash, with an `explainKey` key that still has its prefix or extension.
+//
 //   node scripts/lint/cells-check.mjs
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -61,6 +64,18 @@ if (
 const { expo } = JSON.parse(read('example-expo/app.json'));
 if (expo.androidStatusBar?.barStyle !== 'dark-content')
   problems.push('example-expo: app.json does not set dark status bar icons');
+
+// `<prefix>-<hash>.<extension>` from `explainKey`, cut down to the event's hash
+const BARE_KEY =
+  /\bkey\s*\.slice\(KEY_PREFIX\.length \+ 1\)\s*\.split\('\.'\)\[0\]/;
+for (const file of [
+  'example/src/components/CacheControls.tsx',
+  'example-expo/src/components/CacheControls.tsx',
+  'example/src/components/TimingCheck.tsx',
+]) {
+  if (!BARE_KEY.test(read(file)))
+    problems.push(`${file}: the event key is not compared as the bare hash`);
+}
 
 problems.forEach((problem) => console.error(`FAIL cells-check: ${problem}`));
 console.log(problems.length ? 'FAIL cells-check' : 'PASS cells-check');

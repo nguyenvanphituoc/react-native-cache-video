@@ -48,10 +48,10 @@ function TimingCheck({ uri }: { uri: string }) {
       return;
     }
     setView('loading');
-    // the status event names the key without its prefix
+    // the status event names the key without its prefix and extension
     const { key } = await cacheManager.explainKey(uri);
     const next = await runTimingCheck(cachedVideoUrl, {
-      cacheKey: key.slice(KEY_PREFIX.length + 1),
+      cacheKey: key.slice(KEY_PREFIX.length + 1).split('.')[0]!,
       fetchFn: fetchOnHeaders,
       now: () => Date.now(),
       onCacheStatus: (listener) => {

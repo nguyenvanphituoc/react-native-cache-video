@@ -46,6 +46,11 @@ const config: CoreConfig = {
 | `logging.onLog` | receives each event; signed query values are hidden | none |
 | `clear.onStart` | empty the cache when the core starts | `false` |
 
+What `cache.maxVideos` counts as a video is a cached `.mp4`, `.m4v` or `.mov` file, or a playlist with its
+segments. For HLS, a master playlist and each variant played count as separate entries (a separate audio rendition
+too), and each is evicted by itself: an adaptive video takes two places or more. `cache.maxBytes` does not depend
+on that count.
+
 A value the checks refuse is `CONFIG_INVALID` naming the field, and the configuration in force stays. An option
 of an earlier version is `OPTION_REMOVED`; see the [migration guide](migration-rust-core.md).
 
@@ -70,6 +75,14 @@ Get it with `useProxyCacheManager()`. The typed calls reject with a stable code 
 | `explainKey(url)` | the key of an address and the rule that shaped it |
 | `prefetch(urls)`, `remove(key)`, `clear()` | warm, drop one video, empty the cache |
 | `reportAppState('active' \| 'background')` | tells the core the app state (the provider calls it) |
+
+The `RNCV_CACHE_STATUS` event (`{ key, status }`) names a playlist by a shorter key than these calls: it has
+neither the `react-native-cache-video-` prefix nor the file extension. To match it with `explainKey` or `lookup`:
+
+```ts
+const { key } = await cacheManager.explainKey(url);
+const sameVideo = key.slice(KEY_PREFIX.length + 1).split('.')[0] === event.key;
+```
 
 ## Key rules
 

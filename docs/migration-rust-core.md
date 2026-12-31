@@ -85,7 +85,10 @@ These are gone from the package:
 - **Without a provider** the hook returns the origin address and `PROVIDER_MISSING` is warned once.
 - **Without the core in the app** the call falls back to the origin with `CORE_MISSING`; rebuild the app.
 - **Private hosts** are refused unless you list the exact host in `origin.allowPrivateHosts`.
-- **Cache status events** are `MISS` and `STALE-FALLBACK`. No `HIT` is emitted; ask `lookup(url)`.
+- **Cache status events** are `MISS` and `STALE-FALLBACK`. No `HIT` is emitted; ask `lookup(url)`. The event's
+  `key` has neither the `react-native-cache-video-` prefix nor the file extension that `explainKey(url).key` and
+  `lookup(url).key` have. Code that matched events with `keyFor` (removed) uses one of those and cuts both off:
+  `key.slice(KEY_PREFIX.length + 1).split('.')[0] === event.key`.
 - **Prefetch keeps `prefetch.window` videos of the window it is sent** (3 by default), the nearest first. A hook
   window of 2 ahead and 1 behind is 4 videos, so the farthest one is left out unless you raise
   `prefetch.window`.

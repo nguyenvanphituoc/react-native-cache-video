@@ -16,10 +16,19 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **Prefetch of a master playlist follows only its first variant**, so a separate audio rendition is not
   cached by prefetch. `prefetch.runInBackground` has no effect: the provider stops the server in the
   background.
+- **Prefetch does not cut a byte-range video short.** A byte-range HLS video is fetched whole, whatever
+  `segmentCount` is from 1 up, because its segments are parts of one file and prefetch asks for that file without
+  a `Range`. A long video costs its full size.
 - **The core keeps `prefetch.window` videos of the window it is sent** (3 by default), fewer than the 4 of the
   hook's own default window; raise `prefetch.window` to keep them all.
-- **Cache status events have no `HIT`.** Ask `cacheManager.lookup(url)`. The `key` of an `RNCV_CACHE_STATUS`
-  event is written without the `react-native-cache-video-` prefix that `lookup` and `explainKey` give.
+- **Cache status events have no `HIT`.** Ask `cacheManager.lookup(url)`.
+- **The `key` of an `RNCV_CACHE_STATUS` event is not spelled as `lookup` and `explainKey` spell it.** It has
+  neither the `react-native-cache-video-` prefix nor the file extension. Cut both off before you compare:
+  `key.slice(KEY_PREFIX.length + 1).split('.')[0] === event.key`.
+- **`cache.maxVideos` counts playlists, not HLS videos.** For HLS, a master playlist and each variant played count
+  as separate entries (a separate audio rendition too), so an adaptive video takes two places or more and is
+  evicted sooner than the number suggests. Its master playlist can be evicted while a variant stays, and the video then
+  does not play offline. Raise `cache.maxVideos`, or bound the cache with `cache.maxBytes`.
 - **After an app restart, removing a video by address** knows its files only from the stored playlists; segments
   of a variant whose playlist was never stored stay until eviction.
 - **A video kept by an earlier version under an address with no extension** is still served, but `lookup` and

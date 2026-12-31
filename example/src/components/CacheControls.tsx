@@ -29,9 +29,11 @@ function CacheControls({ uri }: { uri: string }) {
     const subscription = DeviceEventEmitter.addListener(
       RNCV_CACHE_STATUS,
       async (event: { key: string; status: CacheStatus }) => {
-        // the event names the key without the prefix `explainKey` gives it
+        // the event names the bare hash; `explainKey` puts the prefix before
+        // it and the file extension after it
         const { key } = await cacheManager.explainKey(uri);
-        if (live && key === `${KEY_PREFIX}-${event.key}`) {
+        const hash = key.slice(KEY_PREFIX.length + 1).split('.')[0];
+        if (live && hash === event.key) {
           setStatus(event.status);
         }
       }

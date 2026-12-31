@@ -7,7 +7,7 @@ is logged. There is one engine and **one configuration**.
 
 - [x] Download and read `.m3u8`, `.mp4`, `.m4v` and `.mov` video from cache
 - [x] Cache policy for video, by number of videos or by bytes, with your own `chooseVictims`
-- [x] Cache policy for HLS — playlist + segments evicted as one whole asset
+- [x] Cache policy for HLS — a playlist and its segments are evicted together
 - [x] HLS caching for dynamic URLs (CloudFront-signed and similar), with `signingParams` and declarative `keyRules`
 - [x] Pre-caching for a list / while scrolling
 - [x] Byte ranges, also while the file is still downloading — see [Byte-range status](docs/hls-and-ranges.md#byte-range-status)
@@ -191,8 +191,10 @@ The configuration is read once, when the provider mounts.
 
 ### 3. Size-bounded eviction for HLS — `maxBytes`
 
-`maxVideos` counts videos; `maxBytes` bounds what the cache holds. One HLS video is one entry: its playlist and
-segments are counted together and evicted together.
+`maxVideos` counts entries; `maxBytes` bounds what the cache holds. A playlist and its segments are counted
+together and evicted together, but an HLS video can be more than one entry: a master playlist and each variant
+played count as separate entries. With a small `maxVideos`, an adaptive video you watched recently can already
+have stopped playing offline, so raise the number or use `maxBytes`.
 
 ```js
 // 500 MB, in bytes
