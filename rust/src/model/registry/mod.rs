@@ -4,14 +4,17 @@
 //! after which nothing more of that video is written until its playlist is
 //! asked for again.
 //!
-//! A video is known by the name of its playlist file. A file belongs to the
-//! playlist served last, as in the JavaScript proxy.
+//! A video is known by the name of its playlist file, an MP4 by its own. A file
+//! belongs to the playlist that lists it; one no playlist lists is its own
+//! video when it is an MP4, else it belongs to the playlist served last, as in
+//! the JavaScript proxy.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
 use crate::model::index::{Index, NewFile};
+use crate::model::policy::cache_name;
 
 mod journal;
 mod json;
@@ -27,6 +30,8 @@ struct State {
     videos: HashMap<String, Video>,
     /// The playlist served last; empty before the first one.
     current: String,
+    /// The video of each file a served playlist listed.
+    owners: HashMap<String, String>,
     /// Reports not yet taken, each with the video it is about.
     reports: Vec<(String, String)>,
     /// The index that decides eviction for the folder, when the app asked for
@@ -63,6 +68,19 @@ impl State {
     fn allows(&self, writing: &Writing) -> bool {
         let now = self.videos.get(&writing.video).map(|v| v.cancelled);
         writing.since.is_some() && writing.since == now
+    }
+
+    /// The video `file` belongs to, and whether it is a video of its own.
+    fn owner(&self, file: &str) -> (String, bool) {
+        let whole = cache_name::whole_of(file);
+        if let Some(video) = self.owners.get(&whole) {
+            return (video.clone(), false);
+        }
+        let extension = cache_name::extension(&whole).to_ascii_lowercase();
+        match ["mp4", "m4v", "mov"].contains(&extension.as_str()) {
+            true => (whole, true),
+            false => (self.current.clone(), false),
+        }
     }
 
     fn report(&mut self, video: &str, json: String) {

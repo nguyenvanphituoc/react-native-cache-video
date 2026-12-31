@@ -15,7 +15,7 @@ use crate::model::download::{self, Flights};
 use crate::model::log_ring as log;
 use crate::model::origin::Origin;
 use crate::model::playlist;
-use crate::model::prefetch::Prefetch;
+use crate::model::prefetch::{Players, Prefetch};
 use crate::model::registry::Journal;
 use crate::model::{Cache, Core};
 
@@ -98,6 +98,7 @@ impl Server {
             names: playlist::Names::default(),
             journal: Arc::clone(&journal),
             prefetch: Prefetch::new(runtime.handle().clone(), warm),
+            players: Players::default(),
         };
         let core = Arc::new(core);
         core.prefetch.bind(Arc::downgrade(&core));
@@ -124,11 +125,14 @@ impl Server {
     }
 
     /// The query parameters that are not part of a key; none without a cache.
-    pub(crate) fn denylist(&self) -> &[String] {
-        self.core
-            .cache
-            .as_ref()
-            .map_or(&[][..], |cache| &cache.denylist)
+    pub(crate) fn denylist(&self) -> Arc<[String]> {
+        let cache = self.core.cache.as_ref();
+        cache.map(Cache::denylist).unwrap_or_default()
+    }
+
+    /// What every request of this server shares, for the app's calls.
+    pub(crate) fn core(&self) -> &Arc<Core> {
+        &self.core
     }
 
     /// The prefetch scheduler of this server.

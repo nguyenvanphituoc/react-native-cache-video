@@ -1,13 +1,17 @@
-//! The queue of videos, and the rules that start and pause their downloads.
+//! The window of videos, and the rules that start, stop and pause their
+//! downloads.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use tokio::runtime::Handle;
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 
 use super::worker::{video, Failure, Fetch};
-use super::{ConfigError, Refused, Status, MAX_CONCURRENCY, MAX_WINDOW};
+use super::{ConfigError, Refused, Status, DEFAULT_SEGMENTS, MAX_CONCURRENCY, MAX_FILES};
+use super::{MAX_WINDOW, SEGMENT_FIELD};
 use crate::model::log_ring as log;
 use crate::model::registry::quoted;
 use crate::model::Core;
@@ -18,8 +22,19 @@ struct State {
     /// Whether downloads go on while the app is in the background.
     background: bool,
     in_background: bool,
+    /// The segments fetched of each video.
+    segments: usize,
+    /// The videos of the window, in its order.
+    wanted: Vec<String>,
+    /// The videos asked for one by one; a new window does not stop them.
+    added: HashSet<String>,
     pending: VecDeque<String>,
-    active: HashSet<String>,
+    /// The videos downloading, each with its number and what stops it.
+    active: HashMap<String, (u64, AbortHandle)>,
+    /// What became of the videos tried: the files they brought, or none when
+    /// they failed.
+    ended: HashMap<String, Option<Vec<PathBuf>>>,
+    started: u64,
     done: u64,
     failed: u64,
 }
@@ -27,6 +42,42 @@ struct State {
 impl State {
     fn paused(&self) -> bool {
         self.in_background && !self.background
+    }
+
+    /// Whether there is nothing to do for `address`: tried and not to be tried
+    /// again, or all it brought is still there.
+    fn has(&self, address: &str) -> bool {
+        match self.ended.get(address) {
+            Some(Some(files)) => files.iter().all(|file| file.is_file()),
+            Some(None) => true,
+            None => false,
+        }
+    }
+
+    fn queue(&mut self, address: &str) {
+        let waiting = self.pending.iter().any(|queued| queued == address);
+        if !waiting && !self.active.contains_key(address) && !self.has(address) {
+            self.pending.push_back(address.to_string());
+        }
+    }
+
+    /// Stops and forgets every video that `keep` does not hold.
+    fn keep_only(&mut self, keep: impl Fn(&str) -> bool) {
+        self.pending.retain(|address| keep(address));
+        self.active.retain(|address, (_, job)| {
+            let kept = keep(address);
+            if !kept {
+                job.abort();
+            }
+            kept
+        });
+        self.ended.retain(|address, _| keep(address));
+    }
+
+    /// Stops what is neither in the window nor asked for by itself.
+    fn leave(&mut self) {
+        let (wanted, added) = (self.wanted.clone(), self.added.clone());
+        self.keep_only(|address| wanted.iter().any(|a| a == address) || added.contains(address));
     }
 }
 
@@ -40,8 +91,8 @@ pub struct Prefetch {
 }
 
 impl Prefetch {
-    /// Defaults until configured: a window of 3 videos, one at a time, going
-    /// on in the background.
+    /// Defaults until configured: a window of 3 videos, one at a time, the
+    /// first 3 segments of each, going on in the background.
     pub(crate) fn new(handle: Handle, fetch: Fetch) -> Self {
         Self {
             handle,
@@ -52,8 +103,13 @@ impl Prefetch {
                 concurrency: 1,
                 background: true,
                 in_background: false,
+                segments: DEFAULT_SEGMENTS,
+                wanted: Vec::new(),
+                added: HashSet::new(),
                 pending: VecDeque::new(),
-                active: HashSet::new(),
+                active: HashMap::new(),
+                ended: HashMap::new(),
+                started: 0,
                 done: 0,
                 failed: 0,
             }),
@@ -80,29 +136,30 @@ impl Prefetch {
         concurrency: f64,
         background: bool,
     ) -> Result<(), ConfigError> {
-        let whole = |value: f64, least: f64, most: f64| {
-            value.is_finite() && value.fract() == 0.0 && value >= least && value <= most
-        };
-        if !whole(window, 0.0, MAX_WINDOW) {
-            return Err(ConfigError {
-                field: "prefetchWindow",
-            });
-        }
-        if !whole(concurrency, 1.0, MAX_CONCURRENCY) {
-            return Err(ConfigError {
-                field: "prefetchConcurrency",
-            });
-        }
+        let window = whole(window, 0.0, MAX_WINDOW, "prefetchWindow")?;
+        let concurrency = whole(concurrency, 1.0, MAX_CONCURRENCY, "prefetchConcurrency")?;
         {
             let mut state = self.lock();
-            state.window = window as usize;
-            state.concurrency = concurrency as usize;
+            state.window = window;
+            state.concurrency = concurrency;
             state.background = background;
-            let (window, queued) = (state.window, state.pending.len());
-            state.pending.drain(window.min(queued)..);
+            state.wanted.truncate(window);
+            state.leave();
             self.paused.send_replace(state.paused());
         }
         self.pump();
+        Ok(())
+    }
+
+    /// Sets the segments fetched of each video, a whole number from 0. A
+    /// refused value leaves the old one.
+    pub fn set_segment_count(&self, count: f64) -> Result<(), ConfigError> {
+        let count = whole(count, 0.0, MAX_FILES as f64, SEGMENT_FIELD)?;
+        let mut state = self.lock();
+        if state.segments != count {
+            state.segments = count;
+            state.ended.clear();
+        }
         Ok(())
     }
 
@@ -118,30 +175,87 @@ impl Prefetch {
         self.pump();
     }
 
-    /// Takes the first `window` of `addresses` as the videos to have, in their
-    /// order: the ones waiting are replaced, the ones downloading go on. Returns
-    /// how many of them are in the window.
+    /// Takes the first `window` of `addresses` as the window, in their order.
+    /// The work for a video that left it is stopped, the videos that stay go
+    /// on, and the same window again changes nothing. An empty window stops
+    /// everything. Returns how many videos are in the window.
     pub fn start(&self, addresses: &[String]) -> Result<usize, Refused> {
-        let core = self.core.get().and_then(Weak::upgrade);
-        if core.is_some_and(|core| core.cache.is_none()) {
-            return Err(Refused::NoCache);
-        }
+        self.has_cache()?;
         let accepted = {
             let mut state = self.lock();
-            state.pending.clear();
             let mut taken = HashSet::new();
-            for address in addresses.iter().take(state.window) {
-                if !address.is_empty()
-                    && taken.insert(address.clone())
-                    && !state.active.contains(address)
-                {
-                    state.pending.push_back(address.clone());
+            let wanted: Vec<String> = addresses
+                .iter()
+                .take(state.window)
+                .filter(|address| !address.is_empty() && taken.insert(address.as_str()))
+                .cloned()
+                .collect();
+            if wanted != state.wanted {
+                state.ended.retain(|_, files| files.is_some());
+            }
+            if wanted.is_empty() {
+                state.added.clear();
+            }
+            state.wanted = wanted;
+            state.leave();
+            let added = state.added.clone();
+            state.pending.retain(|address| added.contains(address));
+            for address in state.wanted.clone() {
+                state.queue(&address);
+            }
+            state.wanted.len()
+        };
+        self.pump();
+        Ok(accepted)
+    }
+
+    /// Downloads `addresses` too, after what waits; the window is not changed.
+    /// Returns how many different addresses were taken.
+    pub fn add(&self, addresses: &[String]) -> Result<usize, Refused> {
+        self.has_cache()?;
+        let accepted = {
+            let mut state = self.lock();
+            let mut taken = HashSet::new();
+            for address in addresses {
+                if address.is_empty() || !taken.insert(address.as_str()) {
+                    continue;
+                }
+                state
+                    .ended
+                    .retain(|a, files| a != address || files.is_some());
+                if !state.has(address) {
+                    state.added.insert(address.clone());
+                    state.queue(address);
                 }
             }
             taken.len()
         };
         self.pump();
         Ok(accepted)
+    }
+
+    /// Stops and forgets the videos that `gone` names.
+    pub(crate) fn drop_videos(&self, gone: impl Fn(&str) -> bool) {
+        {
+            let mut state = self.lock();
+            state.wanted.retain(|address| !gone(address));
+            state.added.retain(|address| !gone(address));
+            state.keep_only(|address| !gone(address));
+        }
+        self.pump();
+    }
+
+    /// The cache keys changed: what was brought is under other names now.
+    pub(crate) fn forget_ended(&self) {
+        self.lock().ended.clear();
+    }
+
+    fn has_cache(&self) -> Result<(), Refused> {
+        let core = self.core.get().and_then(Weak::upgrade);
+        match core.is_some_and(|core| core.cache.is_none()) {
+            true => Err(Refused::NoCache),
+            false => Ok(()),
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -160,49 +274,61 @@ impl Prefetch {
         let Some(core) = self.core.get().and_then(Weak::upgrade) else {
             return;
         };
-        let mut starting = Vec::new();
-        {
-            let mut state = self.lock();
-            while !state.paused() && state.active.len() < state.concurrency {
-                let Some(address) = state.pending.pop_front() else {
-                    break;
-                };
-                state.active.insert(address.clone());
-                starting.push(address);
-            }
-        }
-        for address in starting {
+        let mut state = self.lock();
+        while !state.paused() && state.active.len() < state.concurrency {
+            let Some(address) = state.pending.pop_front() else {
+                break;
+            };
+            state.started += 1;
+            let number = state.started;
+            let work = self
+                .handle
+                .spawn(video(Arc::clone(&core), address.clone(), state.segments));
+            state
+                .active
+                .insert(address.clone(), (number, work.abort_handle()));
             let core = Arc::clone(&core);
             self.handle.spawn(async move {
-                // A job that panics ends as a failure, not as a video that
-                // downloads for ever.
-                let work = tokio::spawn({
-                    let (core, address) = (Arc::clone(&core), address.clone());
-                    async move { video(&core, &address).await }
-                });
-                let outcome = work.await.unwrap_or(Err(Failure::of("panic")));
-                core.prefetch.finish(&address, outcome);
+                match work.await {
+                    Ok(outcome) => core.prefetch.finish(&address, number, outcome),
+                    // Stopped by the window: there is nothing to say.
+                    Err(error) if error.is_cancelled() => {}
+                    // A job that panics ends as a failure, not as a video
+                    // that downloads for ever.
+                    Err(_) => core
+                        .prefetch
+                        .finish(&address, number, Err(Failure::of("panic"))),
+                }
             });
         }
     }
 
-    fn finish(&self, address: &str, outcome: Result<(), Failure>) {
-        {
-            let mut state = self.lock();
-            state.active.remove(address);
-            match &outcome {
-                Ok(()) => state.done += 1,
-                Err(_) => state.failed += 1,
-            }
-        }
+    fn finish(&self, address: &str, number: u64, outcome: Result<Vec<PathBuf>, Failure>) {
         let resource = quoted(&log::resource(address));
-        match outcome {
-            Ok(()) => log::write(
+        let failure = {
+            let mut state = self.lock();
+            // A job stopped and started again has another number.
+            if state.active.get(address).map(|(number, _)| *number) != Some(number) {
+                return;
+            }
+            state.active.remove(address);
+            state.added.remove(address);
+            let (files, failure) = match outcome {
+                Ok(files) => (Some(files), None),
+                Err(failure) => (None, Some(failure)),
+            };
+            state.done += u64::from(failure.is_none());
+            state.failed += u64::from(failure.is_some());
+            state.ended.insert(address.to_string(), files);
+            failure
+        };
+        match failure {
+            None => log::write(
                 "info",
                 "prefetch_done",
                 &format!(",\"resource\":{resource}"),
             ),
-            Err(Failure { reason, status }) => log::write(
+            Some(Failure { reason, status }) => log::write(
                 "warn",
                 "prefetch_failed",
                 &format!(",\"resource\":{resource},\"reason\":\"{reason}\",\"status\":{status}"),
@@ -216,4 +342,10 @@ impl Prefetch {
         let mut paused = self.paused.subscribe();
         let _ = paused.wait_for(|paused| !*paused).await;
     }
+}
+
+/// `value` as a whole number from `least` to `most`, else `field` is refused.
+fn whole(value: f64, least: f64, most: f64, field: &'static str) -> Result<usize, ConfigError> {
+    let fits = value.is_finite() && value.fract() == 0.0 && value >= least && value <= most;
+    fits.then_some(value as usize).ok_or(ConfigError { field })
 }

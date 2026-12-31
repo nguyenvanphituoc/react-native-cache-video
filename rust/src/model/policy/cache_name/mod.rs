@@ -100,6 +100,24 @@ pub(crate) fn without_query(reference: &str) -> Option<&str> {
     (relative && after.starts_with('?')).then_some(before)
 }
 
+/// The name of the file that `name` keeps a part of, as `part_of` names parts;
+/// `name` itself for any other.
+pub(crate) fn whole_of(name: &str) -> String {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let cut = |text: &'_ str| {
+        let (front, last) = text.rsplit_once('-')?;
+        number(last).then_some(front.len())
+    };
+    match cut(stem).and_then(|at| cut(&stem[..at])) {
+        Some(at) => format!("{}{extension}", &stem[..at]),
+        None => name.to_string(),
+    }
+}
+
 /// The bytes `from` to `to`, both included, of a file, and where they are kept.
 pub(crate) struct Part {
     pub file: PathBuf,

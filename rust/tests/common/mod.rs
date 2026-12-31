@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -83,6 +83,43 @@ impl Upstream {
     pub fn head(&self, index: usize) -> String {
         self.heads.lock().unwrap()[index].clone()
     }
+
+    /// The path and query of every request, in order of arrival.
+    pub fn paths(&self) -> Vec<String> {
+        let heads = self.heads.lock().unwrap();
+        heads
+            .iter()
+            .map(|head| head.split(' ').nth(1).unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// How many requests were for a path that starts with `prefix`.
+    pub fn asked(&self, prefix: &str) -> usize {
+        let paths = self.paths();
+        paths.iter().filter(|path| path.starts_with(prefix)).count()
+    }
+}
+
+/// Says the length of `body`, sends half of it and keeps the rest until `open`
+/// is set. `false` when the other side gave up before that.
+pub fn send_held(stream: &mut TcpStream, body: &[u8], open: &AtomicBool) -> bool {
+    let head = format!(
+        "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let half = body.len() / 2;
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&body[..half]);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+    let started = Instant::now();
+    while !open.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
+        match stream.read(&mut [0u8]) {
+            Ok(0) => return false,
+            Err(error) if error.kind() == ErrorKind::ConnectionReset => return false,
+            _ => {}
+        }
+    }
+    stream.write_all(&body[half..]).is_ok()
 }
 
 /// A gate the origin waits at until the test opens it.

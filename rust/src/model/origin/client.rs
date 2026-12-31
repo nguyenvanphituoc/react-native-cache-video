@@ -15,7 +15,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, Url};
 use rustls::ClientConfig;
 
-use super::guard::Guard;
+use super::guard::{is_allowed, Guard};
 use super::hop;
 #[cfg(target_os = "android")]
 use super::revocation::OcspOnlyPlatform;
@@ -41,6 +41,9 @@ pub(crate) fn verifier_started() {
 
 pub struct Origin {
     client: Client,
+    /// For the hosts the app allows: it keeps no connection, so a host taken
+    /// off the list is not reached on one made before.
+    unpooled: Client,
     verifier_ready: fn() -> bool,
     guard: Guard,
     file_limit: u64,
@@ -88,19 +91,25 @@ impl Origin {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(verifier))
             .with_no_client_auth();
-        let client = Client::builder()
-            .use_preconfigured_tls(tls)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(patience)
-            .no_proxy()
-            .dns_resolver(Arc::new(guard))
-            // Redirects are followed by `request`, so that the header rules are
-            // judged again for each host and the guard sees each address.
-            .redirect(Policy::none())
+        let builder = |tls: ClientConfig| {
+            Client::builder()
+                .use_preconfigured_tls(tls)
+                .connect_timeout(CONNECT_TIMEOUT)
+                .read_timeout(patience)
+                .no_proxy()
+                .dns_resolver(Arc::new(guard))
+                // Redirects are followed by `request`, so that the header rules
+                // are judged again for each host and the guard sees each address.
+                .redirect(Policy::none())
+        };
+        let client = builder(tls.clone()).build().map_err(io::Error::other)?;
+        let unpooled = builder(tls)
+            .pool_max_idle_per_host(0)
             .build()
             .map_err(io::Error::other)?;
         Ok(Self {
             client,
+            unpooled,
             verifier_ready,
             guard,
             file_limit: FILE_LIMIT,
@@ -151,8 +160,11 @@ impl Origin {
             if let (Some(rules), Some(host), false) = (&rules, url.host_str(), downgraded) {
                 rules.apply(host, &mut sent);
             }
-            let answer = self
-                .client
+            let client = match url.host_str().is_some_and(is_allowed) {
+                true => &self.unpooled,
+                false => &self.client,
+            };
+            let answer = client
                 .request(method.clone(), url.clone())
                 .headers(sent)
                 .send()

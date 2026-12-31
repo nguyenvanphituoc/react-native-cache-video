@@ -55,11 +55,17 @@ impl Writing {
         }
     }
 
-    /// The playlists that this playlist lists.
-    pub fn lists(&self, names: Vec<String>) {
+    /// The files that this playlist lists, each with whether it is a playlist:
+    /// they belong to this video.
+    pub fn lists(&self, files: Vec<(bool, String)>) {
         let mut state = self.journal.lock();
-        let video = state.videos.entry(self.video.clone()).or_default();
-        video.listed.extend(names);
+        for (playlist, file) in files {
+            if playlist {
+                let video = state.videos.entry(self.video.clone()).or_default();
+                video.listed.insert(file.clone());
+            }
+            state.owners.insert(file, self.video.clone());
+        }
     }
 }
 

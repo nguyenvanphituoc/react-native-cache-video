@@ -7,7 +7,7 @@ use hyper::body::Incoming;
 use hyper::header::{
     HeaderName, HeaderValue, ACCEPT_ENCODING, ALLOW, CONNECTION, CONTENT_LENGTH, EXPECT, HOST,
     IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, PROXY_AUTHENTICATE,
-    PROXY_AUTHORIZATION, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
+    PROXY_AUTHORIZATION, RANGE, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
 };
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use reqwest::Url;
@@ -15,9 +15,10 @@ use tokio::sync::watch;
 
 use super::accept::{caught, until_stopped};
 use super::{media, playlist};
+use crate::model::download::Wanted;
 use crate::model::log_ring as log;
 use crate::model::origin::{self, OriginError};
-use crate::model::policy::cache_name;
+use crate::model::policy::{self, cache_name};
 use crate::model::{Core, ORIGIN_PARAMETER, SECRET_PARAMETER};
 use crate::view::http::{refused, set, text, Body};
 
@@ -93,14 +94,22 @@ async fn answer(
         return refused(OriginError::BadAddress);
     };
     // No cache key: nothing is fetched and nothing written.
-    let denylist = core.cache.as_ref().map_or(&[][..], |c| &c.denylist);
+    let denylist = core.cache.as_ref().map(|cache| cache.denylist());
     let name = core
         .names
         .get(&address)
-        .or_else(|| cache_name::file_name(&address, denylist));
+        .or_else(|| cache_name::file_name(&address, &denylist.unwrap_or_default()));
     let (Some(name), Some(url)) = (name, cache_name::parse(&address)) else {
         return refused(OriginError::BadAddress);
     };
+    // Nothing else is asked of an origin, unless a playlist served here lists
+    // it; what is kept already is still served.
+    if !policy::is_video_or_part(&address)
+        && !core.names.listed(&address)
+        && !kept(&core, &name, request.headers())
+    {
+        return text(StatusCode::UNSUPPORTED_MEDIA_TYPE, policy::UNSUPPORTED);
+    }
     let hit = core.cache.as_ref().is_some_and(|cache| {
         cache_name::file_in(&cache.folder, &name)
             .metadata()
@@ -111,6 +120,7 @@ async fn answer(
     }
     let headers = forwarded(request.headers());
     if cache_name::extension(&url.path).eq_ignore_ascii_case("m3u8") {
+        let _live = (method == Method::GET).then(|| core.players.enter());
         playlist::answer(&core, &address, &url, &name, headers).await
     } else {
         let file = core
@@ -119,6 +129,17 @@ async fn answer(
             .map(|cache| cache_name::file_in(&cache.folder, &name));
         media::answer(Arc::clone(&core), method, address, file, headers, id).await
     }
+}
+
+/// Whether the file that would answer is on disk: the whole one, or the part
+/// that the range names.
+fn kept(core: &Core, name: &str, headers: &HeaderMap) -> bool {
+    core.cache.as_ref().is_some_and(|cache| {
+        let whole = cache_name::file_in(&cache.folder, name);
+        let range = headers.get(RANGE).and_then(|range| range.to_str().ok());
+        let part = range.and_then(|range| cache_name::part_of(&whole, range));
+        Wanted { whole, part }.on_disk().is_some()
+    })
 }
 
 /// The origin parameter, percent-decoded once.

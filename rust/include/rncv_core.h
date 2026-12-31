@@ -269,13 +269,61 @@ char *rncv_core_prefetch_configure(double window, double concurrency, int backgr
 
 /*
  * Takes the first `window` of `addresses` (a JSON array of strings) as the
- * videos to download, in order; the core downloads them on its own threads and
- * keeps going when the app does not poll. A failure is a log event
- * ("prefetch_failed"). Returns {"code":0,"accepted":N}, {"code":-1,…} for
- * something that is not an array of strings, {"code":-11,"error":"no-cache"} or
- * {"code":-2,"error":"no-server"}.
+ * window of videos to download, in order; the core downloads them on its own
+ * threads and keeps going when the app does not poll. Of a playlist it fetches
+ * the map and the first segments (rncv_core_prefetch_segment_count, 3 until
+ * set); of a master, the first variant only. A video that left the window is
+ * cancelled unless a player reads it; the same window again changes nothing and
+ * an empty one cancels all. No file starts while a player waits for the origin.
+ * A failure is a log event ("prefetch_failed"). Returns
+ * {"code":0,"accepted":N}, {"code":-1,…} for something that is not an array of
+ * strings, {"code":-11,"error":"no-cache"} or {"code":-2,"error":"no-server"}.
  */
 char *rncv_core_prefetch(const char *addresses);
+
+/* rncv_core_prefetch under the name of what it does. */
+char *rncv_core_prefetch_window(const char *addresses);
+
+/*
+ * Downloads `addresses` (a JSON array of strings) as well, the window unchanged;
+ * a later window does not cancel them, an empty one does. Returns as
+ * rncv_core_prefetch does.
+ */
+char *rncv_core_prefetch_add(const char *addresses);
+
+/*
+ * Sets the segments fetched of each video, as the text of a whole number from 0
+ * (0 fetches the playlist and the map). Returns {"code":0},
+ * {"code":-1,"error":"bad-argument","field":"prefetch.segmentCount"} and the old
+ * value stays, or {"code":-2,"error":"no-server"}.
+ */
+char *rncv_core_prefetch_segment_count(const char *count);
+
+/*
+ * ---- A video by its address -----------------------------------------------
+ *
+ * RNCV_CORE_NO_KEY (-10): the address has no cache key.
+ * RNCV_CORE_UNSUPPORTED (-12): not .m3u8, .mp4, .m4v or .mov, which the answer
+ * states as "reason".
+ */
+#define RNCV_CORE_NO_KEY (-10)
+#define RNCV_CORE_UNSUPPORTED (-12)
+
+/*
+ * Whether the video at `address` is cached, under the key playback gives it:
+ * {"code":0,"key":"…","cached":false}, or with "cached":true also "path" (its
+ * main file) and "bytes". A file still downloading, or deleted behind the core,
+ * is not cached. {"code":-1,…} for NULL, non-UTF-8 or a longer text than 32 KiB;
+ * {"code":-10,…}, {"code":-12,…} or {"code":-2,"error":"no-server"}.
+ */
+char *rncv_core_lookup(const char *address);
+
+/*
+ * Stops every download and write for the video at `address` and deletes its
+ * files: {"code":0,"key":"…","removed":["<file>",…]}. A video that is not cached
+ * removes nothing. Refusals as rncv_core_lookup.
+ */
+char *rncv_core_remove_url(const char *address);
 
 /*
  * Tells the prefetch that the app went to the background (non-zero) or came
@@ -297,6 +345,25 @@ char *rncv_core_prefetch_status(void);
  * {"code":0,"rules":N} otherwise.
  */
 char *rncv_core_key_rules(const char *rules);
+
+/*
+ * Puts the signing parameters in force: a JSON array of query parameter names
+ * left out of every cache key, instead of the server's `denylist`. An empty
+ * array gives Expires, Signature, Key-Pair-Id, Policy and token. An empty name
+ * or a line break in one gives
+ * {"code":-7,"error":"bad-config","field":"signingParams"} and the previous list
+ * stays. Returns {"code":0,"params":N} otherwise.
+ */
+char *rncv_core_signing_params(const char *params);
+
+/*
+ * Names the hosts that may be asked even on a private address: a JSON array of
+ * exact host names, no wildcard, scheme, port or path. Every other private
+ * address stays refused, at every redirect. A refused entry gives
+ * {"code":-7,"error":"bad-config","field":"origin.allowPrivateHosts[<n>]"} and
+ * the previous list stays. Returns {"code":0,"hosts":N} otherwise.
+ */
+char *rncv_core_allow_private_hosts(const char *hosts);
 
 /*
  * Puts the origin header rules in force: a JSON array of

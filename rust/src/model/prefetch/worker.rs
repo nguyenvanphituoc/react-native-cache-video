@@ -10,7 +10,10 @@ use tokio::task::JoinSet;
 
 use super::{FILES_AT_ONCE, MAX_DEPTH, MAX_FILES};
 use crate::model::origin;
-use crate::model::policy::cache_name::{self, Address};
+use crate::model::policy::{
+    self,
+    cache_name::{self, Address},
+};
 use crate::model::{Core, ORIGIN_PARAMETER};
 
 pub(crate) struct Failure {
@@ -39,12 +42,23 @@ pub(crate) struct Target {
 pub(crate) type Fetch =
     fn(Arc<Core>, Target) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>> + Send>>;
 
-/// Downloads the video at `address`: the file, or the playlist and what it lists.
-/// What a playlist lists is fetched `FILES_AT_ONCE` at a time, the first ones
-/// first; the playlists those list follow when the level is done.
-pub(super) async fn video(core: &Arc<Core>, address: &str) -> Result<(), Failure> {
+/// Downloads the video at `address`: the file, or the playlist and what it lists,
+/// with the first `segments` of its segments. What a playlist lists is fetched
+/// `FILES_AT_ONCE` at a time, the first ones first; the playlists those list
+/// follow when the level is done. A file that fails does not stop the others.
+/// Returns the files brought, or the first failure.
+pub(super) async fn video(
+    core: Arc<Core>,
+    address: String,
+    segments: usize,
+) -> Result<Vec<PathBuf>, Failure> {
+    if origin::is_web_address(&address) && !policy::is_video(&address) {
+        return Err(Failure::of("unsupported"));
+    }
     let mut seen = HashSet::new();
-    let mut level = vec![address.to_string()];
+    let mut files = Vec::new();
+    let mut failed = None;
+    let mut level = vec![address];
     for depth in 0..=MAX_DEPTH {
         level.retain(|address| seen.len() <= MAX_FILES && seen.insert(address.clone()));
         if level.is_empty() {
@@ -55,14 +69,17 @@ pub(super) async fn video(core: &Arc<Core>, address: &str) -> Result<(), Failure
         let mut next = 0;
         while next < level.len() || !jobs.is_empty() {
             while next < level.len() && jobs.len() < FILES_AT_ONCE {
-                let (core, address, at) = (Arc::clone(core), level[next].clone(), next);
-                jobs.spawn(async move { (at, file(&core, &address).await) });
+                let (core, address, at) = (Arc::clone(&core), level[next].clone(), next);
+                jobs.spawn(async move { (at, file(&core, &address, segments).await) });
                 next += 1;
             }
             match jobs.join_next().await {
-                Some(Ok((at, Ok(found)))) => listed[at] = found,
-                Some(Ok((_, Err(failure)))) => return Err(failure),
-                Some(Err(_)) => return Err(Failure::of("panic")),
+                Some(Ok((at, Ok((file, found))))) => {
+                    files.push(file);
+                    listed[at] = found;
+                }
+                Some(Ok((_, Err(failure)))) => failed = failed.or(Some(failure)),
+                Some(Err(_)) => failed = failed.or(Some(Failure::of("panic"))),
                 None => {}
             }
         }
@@ -72,11 +89,20 @@ pub(super) async fn video(core: &Arc<Core>, address: &str) -> Result<(), Failure
             Vec::new()
         };
     }
-    Ok(())
+    match failed {
+        Some(failure) => Err(failure),
+        None => Ok(files),
+    }
 }
 
-/// Fetches one address, and returns the addresses it lists when it is a playlist.
-async fn file(core: &Arc<Core>, address: &str) -> Result<Vec<String>, Failure> {
+/// Fetches one address, once no player is downloading, and returns its file and
+/// the addresses it lists when it is a playlist.
+async fn file(
+    core: &Arc<Core>,
+    address: &str,
+    segments: usize,
+) -> Result<(PathBuf, Vec<String>), Failure> {
+    core.players.gone().await;
     core.prefetch.resumed().await;
     let Some(cache) = core.cache.as_ref() else {
         return Err(Failure::of("no-cache"));
@@ -87,7 +113,7 @@ async fn file(core: &Arc<Core>, address: &str) -> Result<Vec<String>, Failure> {
     let name = core
         .names
         .get(address)
-        .or_else(|| cache_name::file_name(address, &cache.denylist));
+        .or_else(|| cache_name::file_name(address, &cache.denylist()));
     let (Some(name), Some(url)) = (name, cache_name::parse(address)) else {
         return Err(Failure::of("no-key"));
     };
@@ -98,30 +124,35 @@ async fn file(core: &Arc<Core>, address: &str) -> Result<Vec<String>, Failure> {
             .metadata()
             .is_ok_and(|about| about.is_file() && about.len() > 0)
     {
-        return Ok(Vec::new());
+        return Ok((path, Vec::new()));
     }
     let target = Target {
         address: address.to_string(),
         url,
         name,
-        file: path,
+        file: path.clone(),
         playlist,
     };
     let bytes = (core.prefetch.fetch)(Arc::clone(core), target).await?;
     if !playlist {
-        return Ok(Vec::new());
+        return Ok((path, Vec::new()));
     }
-    Ok(String::from_utf8(bytes)
-        .map(|text| listed(&text))
-        .unwrap_or_default())
+    let found = String::from_utf8(bytes)
+        .map(|text| listed(&text, segments))
+        .unwrap_or_default();
+    Ok((path, found))
 }
 
-/// The origin addresses in a playlist as the server served it.
-fn listed(text: &str) -> Vec<String> {
+/// The origin addresses to fetch of a playlist as the server served it: of a
+/// master playlist the first variant, else the first `segments` segments and
+/// what the tags before each of them name (a map, a key).
+fn listed(text: &str, segments: usize) -> Vec<String> {
     let mut master = false;
     let mut variant = false;
     let mut first_variant = None;
     let mut found = Vec::new();
+    let mut tagged = Vec::new();
+    let (mut taken, mut cut) = (0, false);
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if line.starts_with('#') {
             if line.starts_with("#EXT-X-STREAM-INF") {
@@ -134,17 +165,26 @@ fn listed(text: &str) -> Vec<String> {
                 let Some(end) = rest.find('"') else {
                     break;
                 };
-                found.extend(origin_of(&rest[..end]));
+                tagged.extend(origin_of(&rest[..end]));
                 rest = &rest[end..];
             }
         } else if let Some(address) = origin_of(line) {
             if variant {
                 first_variant = first_variant.or(Some(address));
                 variant = false;
+            } else if taken == segments {
+                cut = true;
+                break;
             } else {
+                found.append(&mut tagged);
                 found.push(address);
+                taken += 1;
             }
         }
+    }
+    // The map comes also when no segment is asked for.
+    if !cut || taken == 0 {
+        found.append(&mut tagged);
     }
     if master {
         first_variant.into_iter().collect()

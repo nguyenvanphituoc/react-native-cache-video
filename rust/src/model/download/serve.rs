@@ -3,9 +3,7 @@
 //! more, what follows is held in a window in memory, and the download waits for
 //! the slowest reader rather than let the window grow.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::fs::OpenOptions;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,12 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use hyper::body::Bytes;
 use hyper::StatusCode;
 use tokio::sync::{watch, Notify};
+use tokio::task::AbortHandle;
 
 use super::answered::Answered;
+use super::disk::Kept;
 use super::ORIGIN_ERROR;
+use crate::model::prefetch::Live;
 
-/// The most of a body that is held in memory when the disk takes nothing.
-const WINDOW: usize = 4 * 1024 * 1024;
 /// The most one read of the file gives.
 const PIECE: u64 = 64 * 1024;
 
@@ -30,76 +29,6 @@ struct Progress {
     received: u64,
     /// `Some(false)` when the body did not arrive whole.
     end: Option<bool>,
-}
-
-/// Where the bytes are.
-#[derive(Default)]
-struct Kept {
-    /// The temporary file; it holds the first `on_disk` bytes of the body.
-    file: Option<Arc<File>>,
-    on_disk: u64,
-    /// The disk takes nothing more: what follows goes to `window`.
-    lost: bool,
-    window: VecDeque<Bytes>,
-    /// Where `window` begins: past `on_disk` once bytes were let go.
-    start: u64,
-    held: usize,
-    /// Where each reader is.
-    readers: BTreeMap<u64, u64>,
-    joined: u64,
-}
-
-impl Kept {
-    /// Takes `chunk` to the disk, else to the window.
-    fn put(&mut self, chunk: &Bytes) {
-        if !self.lost {
-            let written = self
-                .file
-                .as_deref()
-                .is_some_and(|mut file| file.write_all(chunk).is_ok());
-            if written {
-                self.on_disk += chunk.len() as u64;
-                self.start = self.on_disk;
-                return;
-            }
-            self.lost = true;
-        }
-        self.held += chunk.len();
-        self.window.push_back(chunk.clone());
-    }
-
-    /// Lets go of what every reader has passed while the window is too long;
-    /// `false` when the slowest reader still needs it.
-    fn trim(&mut self) -> bool {
-        let slowest = self.readers.values().min().copied().unwrap_or(u64::MAX);
-        while self.held > WINDOW {
-            let Some(length) = self.window.front().map(Bytes::len) else {
-                break;
-            };
-            if self.start + length as u64 > slowest {
-                return false;
-            }
-            self.window.pop_front();
-            self.start += length as u64;
-            self.held -= length;
-        }
-        true
-    }
-
-    /// The bytes of the window from `at`, at most up to the end of their chunk.
-    fn window_at(&self, at: u64, most: u64) -> Option<Bytes> {
-        let mut offset = self.start;
-        for chunk in &self.window {
-            let next = offset + chunk.len() as u64;
-            if (offset..next).contains(&at) {
-                let from = (at - offset) as usize;
-                let length = (next - at).min(most) as usize;
-                return Some(chunk.slice(from..from + length));
-            }
-            offset = next;
-        }
-        None
-    }
 }
 
 #[derive(Default)]
@@ -138,21 +67,43 @@ impl Download {
         (feed, download)
     }
 
-    /// A reader of the body from byte `from`; `None` when bytes from there on
-    /// were already let go.
-    pub fn reader(&self, from: u64) -> Option<Reader> {
+    /// A reader of the body from byte `from`, for a player when `live` is
+    /// given; `Ok(None)` when bytes from there on were already let go, `Err`
+    /// when the download was stopped.
+    pub fn reader(&self, from: u64, live: Option<Live>) -> Result<Option<Reader>, ()> {
         let mut kept = self.spool.lock();
+        if !kept.audience.join(live) {
+            return Err(());
+        }
         if kept.start > kept.on_disk && from < kept.start {
-            return None;
+            return Ok(None);
         }
         kept.joined += 1;
         let id = kept.joined;
         kept.readers.insert(id, from);
-        Some(Reader {
+        Ok(Some(Reader {
             download: self.clone(),
             id,
             at: from,
-        })
+        }))
+    }
+
+    /// The task that downloads, for `stop`.
+    pub fn run_by(&self, task: AbortHandle) {
+        self.spool.lock().audience.run_by(task);
+    }
+
+    pub fn stop(&self) {
+        self.spool.lock().audience.stop();
+    }
+
+    pub fn over(&self) {
+        self.spool.lock().audience.over();
+    }
+
+    /// Whether both are the same download.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.spool, &other.spool)
     }
 }
 
@@ -198,6 +149,13 @@ impl Feed {
     /// Whether all that was passed on is in the file.
     pub fn on_disk(&self) -> bool {
         !self.spool.lock().lost
+    }
+
+    /// Runs `write` unless the download was stopped, and lets no stop happen
+    /// meanwhile.
+    pub fn unless_stopped(&self, write: impl FnOnce() -> bool) -> bool {
+        let kept = self.spool.lock();
+        !kept.audience.stopped && write()
     }
 
     pub fn end(&self, whole: bool) {
@@ -324,13 +282,22 @@ impl Reader {
 impl Drop for Reader {
     fn drop(&mut self) {
         let spool = &self.download.spool;
-        spool.lock().readers.remove(&self.id);
+        {
+            let mut kept = spool.lock();
+            kept.readers.remove(&self.id);
+            if kept.readers.is_empty() {
+                kept.audience.unread();
+            }
+        }
         spool.moved.notify_one();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+
+    use super::super::disk::WINDOW;
     use super::*;
 
     /// A disk that fails half way: what it took stays readable, what follows
@@ -345,7 +312,7 @@ mod tests {
         let large = Bytes::from(vec![7u8; WINDOW + 1]);
         let (feed, download) = Download::new();
         feed.open(&temp);
-        let mut reader = download.reader(0).expect("a new download");
+        let mut reader = download.reader(0, None).unwrap().expect("a new download");
 
         let body = runtime.block_on(async {
             feed.push(Bytes::from_static(b"disk")).await;
@@ -368,7 +335,11 @@ mod tests {
 
         assert_eq!(&body[..4], b"disk");
         assert!(body[4..] == large[..]);
-        assert!(download.reader(0).is_none(), "its first bytes are gone");
-        assert!(download.reader(4 + large.len() as u64).is_some());
+        let after = 4 + large.len() as u64;
+        assert!(
+            matches!(download.reader(0, None), Ok(None)),
+            "its first bytes are gone"
+        );
+        assert!(matches!(download.reader(after, None), Ok(Some(_))));
     }
 }

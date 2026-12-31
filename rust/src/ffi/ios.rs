@@ -3,6 +3,10 @@
 
 use std::ffi::{c_char, CStr, CString};
 
+mod features;
+
+pub use features::*;
+
 /// Sends the core's lines to the system log.
 #[cfg(target_vendor = "apple")]
 fn use_platform_log() {

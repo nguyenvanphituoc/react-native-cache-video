@@ -16,7 +16,6 @@ use tokio::sync::mpsc;
 
 use super::{channel_body, set, text, Body, BoxError, Chunk};
 use crate::model::download::Reader;
-use crate::model::index::Hold;
 use crate::model::policy::cache_name;
 
 const READ_CHUNK: usize = 64 * 1024;
@@ -90,18 +89,21 @@ fn read_into(file: &mut impl Read, sender: &mpsc::Sender<Chunk>) {
     }
 }
 
-/// The same answer, which keeps the video in use until its body is dropped:
-/// read to the end, or the player's connection gone.
-pub(crate) fn held(response: Response<Body>, hold: Hold) -> Response<Body> {
+/// The same answer, which keeps `hold` until its body is dropped: read to the
+/// end, or the player's connection gone.
+pub(crate) fn held<H>(response: Response<Body>, hold: H) -> Response<Body>
+where
+    H: Send + Unpin + 'static,
+{
     response.map(|body| Held { body, _hold: hold }.boxed_unsync())
 }
 
-struct Held {
+struct Held<H> {
     body: Body,
-    _hold: Hold,
+    _hold: H,
 }
 
-impl HttpBody for Held {
+impl<H: Unpin> HttpBody for Held<H> {
     type Data = Bytes;
     type Error = BoxError;
 
@@ -208,6 +210,7 @@ pub(crate) fn content_type(address: &str, fmp4: bool) -> &'static str {
     let extension = cache_name::extension(path.as_deref().unwrap_or(""));
     match extension.to_ascii_lowercase().as_str() {
         "m4s" | "mp4" | "m4v" | "cmfv" => "video/mp4",
+        "mov" => "video/quicktime",
         "m4a" | "cmfa" => "audio/mp4",
         "aac" => "audio/aac",
         "vtt" => "text/vtt",

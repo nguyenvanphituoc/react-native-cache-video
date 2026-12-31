@@ -105,7 +105,7 @@ fn rewritten(core: &Core, text: &str, base: &Address, writing: Option<&Writing>)
     let body = rewrite_collecting(text, base, server, &mut found);
     if let Some(cache) = &core.cache {
         let fmp4 = text.lines().any(|line| line.starts_with("#EXT-X-MAP:"));
-        core.names.learn(&found, base, &cache.denylist, fmp4);
+        core.names.learn(&found, base, &cache.denylist(), fmp4);
         if let Some(writing) = writing {
             writing.lists(listed(core, &found, cache));
         }

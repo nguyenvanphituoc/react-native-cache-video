@@ -24,6 +24,8 @@ struct Learnt {
     names: HashMap<String, String>,
     /// The addresses of playlists with an `EXT-X-MAP`: fragmented MP4.
     fmp4: HashSet<String>,
+    /// Every address a served playlist listed.
+    listed: HashSet<String>,
 }
 
 impl Names {
@@ -37,6 +39,11 @@ impl Names {
 
     pub fn in_fmp4(&self, address: &str) -> bool {
         self.lock().fmp4.contains(address)
+    }
+
+    /// Whether a served playlist listed `address`.
+    pub fn listed(&self, address: &str) -> bool {
+        self.lock().listed.contains(address)
     }
 
     /// Takes in what the playlist at `base` listed.
@@ -66,6 +73,7 @@ impl Names {
         let mut learnt = self.lock();
         // The last playlist served decides.
         for (address, own, javascript) in &named {
+            learnt.listed.insert((*address).clone());
             match javascript {
                 Some(name) if Some(name) != own.as_ref() && !shared.contains(name.as_str()) => {
                     learnt.names.insert((*address).clone(), name.clone());
@@ -91,21 +99,22 @@ pub(crate) fn playlist_text(body: &[u8]) -> Option<&str> {
     text.starts_with("#EXTM3U").then_some(text)
 }
 
-/// The file names of the playlists among `found`, as a request for them will
-/// take them.
-pub(crate) fn listed(core: &Core, found: &[Reference], cache: &Cache) -> Vec<String> {
+/// The file names of what `found` lists, as requests for it will take them,
+/// each with whether it is a playlist.
+pub(crate) fn listed(core: &Core, found: &[Reference], cache: &Cache) -> Vec<(bool, String)> {
+    let denylist = cache.denylist();
     found
         .iter()
-        .filter(|(_, address)| {
-            cache_name::parse(address)
-                .is_some_and(|url| cache_name::extension(&url.path).eq_ignore_ascii_case("m3u8"))
-        })
         .filter_map(|(_, address)| {
-            core.names
+            let playlist = cache_name::parse(address)
+                .is_some_and(|url| cache_name::extension(&url.path).eq_ignore_ascii_case("m3u8"));
+            let name = core
+                .names
                 .get(address)
-                .or_else(|| cache_name::file_name(address, &cache.denylist))
+                .or_else(|| cache_name::file_name(address, &denylist))?;
+            let file = cache_name::file_in(&cache.folder, &name);
+            Some((playlist, name_of(&file)?.to_string()))
         })
-        .filter_map(|name| name_of(&cache_name::file_in(&cache.folder, &name)).map(String::from))
         .collect()
 }
 

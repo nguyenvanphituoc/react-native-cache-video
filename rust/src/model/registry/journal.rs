@@ -36,9 +36,11 @@ impl Journal {
     /// A download that is to become `file`.
     pub(crate) fn download(self: &Arc<Self>, file: &str) -> Writing {
         let mut state = self.lock();
-        let name = state.current.clone();
+        let (name, own) = state.owner(file);
         let video = state.videos.entry(name.clone()).or_default();
         video.running += 1;
+        // Asking for an MP4 again lets it be written again.
+        video.blocked &= !own;
         let since = (!video.blocked).then_some(video.cancelled);
         if since.is_some() {
             video.files.insert(file.to_string());
@@ -72,7 +74,7 @@ impl Journal {
                 return;
             }
         }
-        let name = state.current.clone();
+        let (name, _) = state.owner(file);
         let video = state.videos.entry(name.clone()).or_default();
         if !video.blocked {
             video.files.insert(file.to_string());

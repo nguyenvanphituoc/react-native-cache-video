@@ -26,6 +26,14 @@ pub struct Cache {
     pub denylist: Vec<String>,
 }
 
+impl Cache {
+    /// The query parameters that are not part of a key: the app's signing
+    /// parameters when it set them, else the server's own list.
+    pub(crate) fn denylist(&self) -> Arc<[String]> {
+        policy::signing_params().unwrap_or_else(|| self.denylist.as_slice().into())
+    }
+}
+
 /// What every request of one server shares.
 pub(crate) struct Core {
     pub origin: origin::Origin,
@@ -38,4 +46,6 @@ pub(crate) struct Core {
     pub names: playlist::Names,
     pub journal: Arc<registry::Journal>,
     pub prefetch: prefetch::Prefetch,
+    /// The downloads players wait for.
+    pub players: prefetch::Players,
 }

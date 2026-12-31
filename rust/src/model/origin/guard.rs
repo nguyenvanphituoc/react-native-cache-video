@@ -1,12 +1,62 @@
 //! Which addresses the origin client connects to: only public ones.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::{PoisonError, RwLock};
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::Url;
 
 use super::OriginError;
+
+/// The hosts the app lets the core reach at any address.
+static ALLOWED: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
+
+/// One way to write a host: no brackets, no dot at the end, lower case.
+fn host_key(host: &str) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse::<Ipv6Addr>() {
+        Ok(address) => address.to_string(),
+        Err(_) => host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase(),
+    }
+}
+
+/// `entry` as one exact host: a name or an IP address, with nothing around it.
+fn exact_host(entry: &str) -> Option<String> {
+    let inside = entry
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'));
+    if inside.unwrap_or(entry).parse::<Ipv6Addr>().is_ok() {
+        return Some(host_key(entry));
+    }
+    let name = entry.strip_suffix('.').unwrap_or(entry);
+    let plain = |label: &str| {
+        !label.is_empty()
+            && label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+    };
+    name.split('.').all(plain).then(|| host_key(name))
+}
+
+/// Puts the hosts in force, in place of the ones before. `Err` is the position
+/// of an entry that is not one exact host; nothing changes then.
+pub(crate) fn allow_private_hosts(hosts: &[String]) -> Result<usize, usize> {
+    let mut allowed = BTreeSet::new();
+    for (at, entry) in hosts.iter().enumerate() {
+        allowed.insert(exact_host(entry).ok_or(at)?);
+    }
+    let count = allowed.len();
+    *ALLOWED.write().unwrap_or_else(PoisonError::into_inner) = allowed;
+    Ok(count)
+}
+
+/// Whether the app named `host`.
+pub(super) fn is_allowed(host: &str) -> bool {
+    let allowed = ALLOWED.read().unwrap_or_else(PoisonError::into_inner);
+    allowed.contains(&host_key(host))
+}
 
 /// Which addresses an origin client connects to, and how it learns the
 /// addresses of a name.
@@ -41,6 +91,9 @@ impl Guard {
     pub(super) fn permits(&self, url: &Url) -> bool {
         // The parser has already made every way of writing an address one.
         let host = url.host_str().unwrap_or("");
+        if is_allowed(host) {
+            return true;
+        }
         let literal = host.trim_start_matches('[').trim_end_matches(']');
         if let Ok(address) = literal.parse() {
             return (self.allows)(address);
@@ -105,11 +158,12 @@ impl Resolve for Guard {
         let guard = *self;
         Box::pin(async move {
             let name = name.as_str().to_string();
+            let listed = is_allowed(&name);
             let found = tokio::task::spawn_blocking(move || (guard.lookup)(&name)).await??;
             let named = !found.is_empty();
             let allowed: Vec<SocketAddr> = found
                 .into_iter()
-                .filter(|address| (guard.allows)(*address))
+                .filter(|address| listed || (guard.allows)(*address))
                 .map(|address| SocketAddr::new(address, 0))
                 .collect();
             if named && allowed.is_empty() {

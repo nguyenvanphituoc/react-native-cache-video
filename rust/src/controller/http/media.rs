@@ -14,6 +14,7 @@ use crate::model::download::{
 };
 use crate::model::origin::OriginError;
 use crate::model::policy::cache_name;
+use crate::model::prefetch::Failure;
 use crate::model::Core;
 use crate::view::http::media::{
     content_type, follow, following, from_file, held, partial, relayed, stored, unsatisfiable,
@@ -62,7 +63,7 @@ pub(crate) async fn answer(
         };
     }
 
-    match join(&core, wanted, &address, &headers, request, 0) {
+    match join(&core, wanted, &address, &headers, request, 0, true) {
         Source::Disk(found) => read_out(&core, found, kind),
         Source::Download(reader) => follow(reader, kind).await,
         Source::Origin => pass_through(&core, method, &address, headers, kind).await,
@@ -78,7 +79,8 @@ enum Source {
 }
 
 /// The download of `wanted` that is in progress, else its file on disk, else a
-/// download started now. A reader of a download starts at byte `from`.
+/// download started now. A reader of a download starts at byte `from`; a
+/// `player` holds prefetch off until the download ends.
 fn join(
     core: &Arc<Core>,
     wanted: Wanted,
@@ -86,37 +88,70 @@ fn join(
     headers: &HeaderMap,
     request: u64,
     from: u64,
+    player: bool,
 ) -> Source {
+    let live = || player.then(|| core.players.enter());
+    let source = |reader: Option<Reader>| reader.map_or(Source::Origin, Source::Download);
     // One lock over the look-up, the disk and the start: a request sees either
     // the download or the file it leaves behind.
     let mut flights = core.flights.lock();
-    let download = match flights.get(wanted.file()) {
-        Some(download) => download.clone(),
-        None => {
-            if let Some(found) = wanted.on_disk() {
-                return Source::Disk(found);
-            }
-            let (feed, download) = Download::new();
-            flights.insert(wanted.file().to_path_buf(), download.clone());
-            let listed = Listed {
-                core: Arc::clone(core),
-                file: wanted.file().to_path_buf(),
-                writing: name_of(wanted.file()).map(|name| core.journal.download(name)),
-            };
-            tokio::spawn(fetch(
-                listed,
-                wanted.part,
-                address.to_string(),
-                headers.clone(),
-                feed,
-                request,
-            ));
-            download
+    if let Some(download) = flights.get(wanted.file()) {
+        // A stopped one gives nothing more: it is as good as gone.
+        if let Ok(reader) = download.reader(from, live()) {
+            return source(reader);
         }
+    }
+    if let Some(found) = wanted.on_disk() {
+        return Source::Disk(found);
+    }
+    let (feed, download) = Download::new();
+    let reader = download.reader(from, live());
+    flights.insert(wanted.file().to_path_buf(), download.clone());
+    let listed = Listed {
+        core: Arc::clone(core),
+        file: wanted.file().to_path_buf(),
+        writing: name_of(wanted.file()).map(|name| core.journal.download(name)),
+        download: download.clone(),
     };
-    download
-        .reader(from)
-        .map_or(Source::Origin, Source::Download)
+    let task = tokio::spawn(fetch(
+        listed,
+        wanted.part,
+        address.to_string(),
+        headers.clone(),
+        feed,
+        request,
+    ));
+    download.run_by(task.abort_handle());
+    source(reader.ok().flatten())
+}
+
+/// Has a file of a video on disk, as prefetch wants it: it waits on the
+/// download in progress, or starts one that stops when nobody reads it.
+pub(crate) async fn warm(
+    core: Arc<Core>,
+    address: String,
+    file: PathBuf,
+    headers: HeaderMap,
+    request: u64,
+) -> Result<(), Failure> {
+    let wanted = Wanted {
+        whole: file,
+        part: None,
+    };
+    let joined = join(&core, wanted, &address, &headers, request, 0, false);
+    let Source::Download(mut reader) = joined else {
+        return Ok(());
+    };
+    if let Err((status, _)) = reader.head().await {
+        return Err(Failure {
+            reason: "origin-status",
+            status: status.as_u16(),
+        });
+    }
+    match reader.length().await {
+        Ok(_) => Ok(()),
+        Err(_) => Err(Failure::of("cut-off")),
+    }
 }
 
 /// The answer from what was found on disk, told to the journal.
@@ -142,6 +177,8 @@ async fn pass_through(
     headers: HeaderMap,
     kind: &'static str,
 ) -> Response<Body> {
+    // A player's request: no prefetch starts before its answer is read.
+    let live = (method == Method::GET).then(|| core.players.enter());
     let answer = match core.origin.request(method, address, headers).await {
         Ok(answer) if answer.status().is_success() => answer,
         Ok(answer) => return origin_error(answer.status()),
@@ -151,7 +188,7 @@ async fn pass_through(
     if too_large(&answer, limit) {
         return refused(OriginError::TooLarge);
     }
-    relayed(answer, limit, kind)
+    held(relayed(answer, limit, kind), live)
 }
 
 /// A range of an MP4: the file is downloaded whole, once, and the range is
@@ -172,7 +209,7 @@ async fn mp4_range(
         _ => 0,
     };
     let wanted = Wanted { whole, part: None };
-    let answered = match join(&core, wanted, &address, &headers, request, from) {
+    let answered = match join(&core, wanted, &address, &headers, request, from, true) {
         Source::Disk(found) => Some(cut(&core, found, &asked, kind)),
         Source::Download(reader) => cut_download(reader, &asked, kind).await,
         Source::Origin => None,

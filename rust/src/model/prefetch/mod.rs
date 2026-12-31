@@ -1,18 +1,56 @@
-//! The prefetch scheduler. The app hands over a list of addresses; the first
-//! `window` of them are downloaded into the cache, `concurrency` videos at a
-//! time, on the server's own runtime. Nothing here waits for the app to poll:
-//! a failure is a log event, and the poll only reads what happened.
+//! The prefetch scheduler. The app hands over the videos around the one on
+//! screen; the first `window` of them are downloaded into the cache,
+//! `concurrency` videos at a time, on the server's own runtime. The work for a
+//! video that leaves the window is stopped, unless a player reads what it was
+//! downloading, and no new file is started while a player downloads. Nothing
+//! here waits for the app to poll: a failure is a log event, and the poll only
+//! reads what happened.
 //!
 //! A video is one address. A playlist is fetched like a request for it, then
-//! its segments one after the other (of a master playlist, the first variant
-//! only, which is what a player starts with); anything else is fetched whole.
-//! A file already on disk is not fetched again and is not counted as an access.
+//! its map, its key and its first segments (of a master playlist, the first
+//! variant only, which is what a player starts with); anything else is fetched
+//! whole. A file already on disk is not fetched again and is not counted as an
+//! access.
+
+use std::sync::Arc;
+
+use tokio::sync::watch;
 
 mod scheduler;
 mod worker;
 
 pub use scheduler::Prefetch;
 pub(crate) use worker::{Failure, Target};
+
+/// The segments of a video that are fetched when the app does not say.
+const DEFAULT_SEGMENTS: usize = 3;
+/// The name the app knows that setting by.
+pub(crate) const SEGMENT_FIELD: &str = "prefetch.segmentCount";
+
+/// The downloads players wait for.
+#[derive(Default)]
+pub(crate) struct Players(Arc<watch::Sender<usize>>);
+
+/// One of them, until it is dropped.
+pub(crate) struct Live(Arc<watch::Sender<usize>>);
+
+impl Players {
+    pub fn enter(&self) -> Live {
+        self.0.send_modify(|count| *count += 1);
+        Live(Arc::clone(&self.0))
+    }
+
+    /// Returns once no player is downloading.
+    pub async fn gone(&self) {
+        let _ = self.0.subscribe().wait_for(|count| *count == 0).await;
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
 
 /// The most videos in a window.
 pub const MAX_WINDOW: f64 = 1000.0;

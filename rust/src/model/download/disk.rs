@@ -1,13 +1,92 @@
 //! Files of the cache folder: opened, found for a request, and written.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, Seek, SeekFrom};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
+use hyper::body::Bytes;
+
+use super::fetch::Audience;
 use super::totals::totals;
 use super::TEMP_SUFFIX;
 use crate::model::policy::cache_name::Part;
+
+/// The most of a body that is held in memory when the disk takes nothing.
+pub(super) const WINDOW: usize = 4 * 1024 * 1024;
+
+/// Where the bytes of a download are.
+#[derive(Default)]
+pub(super) struct Kept {
+    /// The temporary file; it holds the first `on_disk` bytes of the body.
+    pub(super) file: Option<Arc<File>>,
+    pub(super) on_disk: u64,
+    /// The disk takes nothing more: what follows goes to `window`.
+    pub(super) lost: bool,
+    window: VecDeque<Bytes>,
+    /// Where `window` begins: past `on_disk` once bytes were let go.
+    pub(super) start: u64,
+    held: usize,
+    /// Where each reader is.
+    pub(super) readers: BTreeMap<u64, u64>,
+    pub(super) joined: u64,
+    pub(super) audience: Audience,
+}
+
+impl Kept {
+    /// Takes `chunk` to the disk, else to the window.
+    pub(super) fn put(&mut self, chunk: &Bytes) {
+        if !self.lost {
+            let written = self
+                .file
+                .as_deref()
+                .is_some_and(|mut file| file.write_all(chunk).is_ok());
+            if written {
+                self.on_disk += chunk.len() as u64;
+                self.start = self.on_disk;
+                return;
+            }
+            self.lost = true;
+        }
+        self.held += chunk.len();
+        self.window.push_back(chunk.clone());
+    }
+
+    /// Lets go of what every reader has passed while the window is too long;
+    /// `false` when the slowest reader still needs it.
+    pub(super) fn trim(&mut self) -> bool {
+        let slowest = self.readers.values().min().copied().unwrap_or(u64::MAX);
+        while self.held > WINDOW {
+            let Some(length) = self.window.front().map(Bytes::len) else {
+                break;
+            };
+            if self.start + length as u64 > slowest {
+                return false;
+            }
+            self.window.pop_front();
+            self.start += length as u64;
+            self.held -= length;
+        }
+        true
+    }
+
+    /// The bytes of the window from `at`, at most up to the end of their chunk.
+    pub(super) fn window_at(&self, at: u64, most: u64) -> Option<Bytes> {
+        let mut offset = self.start;
+        for chunk in &self.window {
+            let next = offset + chunk.len() as u64;
+            if (offset..next).contains(&at) {
+                let from = (at - offset) as usize;
+                let length = (next - at).min(most) as usize;
+                return Some(chunk.slice(from..from + length));
+            }
+            offset = next;
+        }
+        None
+    }
+}
 
 /// The name a file of the cache folder is reported by.
 pub(crate) fn name_of(file: &Path) -> Option<&str> {

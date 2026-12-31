@@ -2,8 +2,9 @@
 //! temporary file that every waiting player reads from as it grows, so memory
 //! does not grow with the file. Only a complete file of a successful answer is
 //! kept, or, under its own name, the complete part that a `bytes=a-b` range
-//! asked for. A download goes on when its player leaves. An answer longer than
-//! the origin client's limit is refused, or cut when it did not say its length.
+//! asked for. A download a player asked for goes on when the player leaves; one
+//! that only prefetch asked for stops with it. An answer longer than the origin
+//! client's limit is refused, or cut when it did not say its length.
 
 mod answered;
 mod disk;

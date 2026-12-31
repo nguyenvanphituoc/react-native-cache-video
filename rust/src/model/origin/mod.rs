@@ -15,6 +15,7 @@ pub(crate) use client::is_web_address;
 #[cfg(target_os = "android")]
 pub(crate) use client::verifier_started;
 pub use client::Origin;
+pub(crate) use guard::allow_private_hosts;
 pub use guard::{is_public, Guard};
 pub use revocation::OcspOnlyPlatform;
 
