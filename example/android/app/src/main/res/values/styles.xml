@@ -4,6 +4,10 @@
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <!-- Dark status bar icons on the light theme, light ones at night. -->
+        <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
+        <!-- Before Android 15 the bar is painted: match the screen, not grey. -->
+        <item name="android:statusBarColor">?android:attr/colorBackground</item>
     </style>
 
 </resources>

@@ -2,11 +2,17 @@
 // unknown cell, none, or too many must end in exit code 2 before anything is
 // built or a device is touched.
 //
+// Also fails when a host app's Android theme does not ask for dark status bar
+// icons: both apps draw light screens, and the clock would be white on white.
+//
 //   node scripts/lint/cells-check.mjs
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ACCEPTANCE = fileURLToPath(new URL('../acceptance/', import.meta.url));
+const read = (path) =>
+  readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
 // [script, arguments]
 const REFUSED = [
@@ -32,6 +38,29 @@ for (const [script, args] of REFUSED) {
   else if (run.stdout !== '')
     problems.push(`${call}: it did something before it refused`);
 }
+
+// the React Native CLI app: the theme its manifest names
+const MAIN = 'example/android/app/src/main';
+const theme = read(`${MAIN}/AndroidManifest.xml`).match(
+  /<application\b[^>]*android:theme="@style\/(\w+)"/
+)?.[1];
+const style = read(`${MAIN}/res/values/styles.xml`)
+  .replace(/<!--[\s\S]*?-->/g, '')
+  .match(
+    new RegExp(`<style name="${theme}"[^>]*>([\\s\\S]*?)</style>`)
+  )?.[1];
+// `isLightTheme` keeps light icons when a DayNight theme turns dark
+if (
+  !/name="android:windowLightStatusBar">(true|\?attr\/isLightTheme)</.test(
+    style ?? ''
+  )
+)
+  problems.push('example: the app theme does not set dark status bar icons');
+
+// the Expo app: prebuild writes `windowLightStatusBar` from this setting
+const { expo } = JSON.parse(read('example-expo/app.json'));
+if (expo.androidStatusBar?.barStyle !== 'dark-content')
+  problems.push('example-expo: app.json does not set dark status bar icons');
 
 problems.forEach((problem) => console.error(`FAIL cells-check: ${problem}`));
 console.log(problems.length ? 'FAIL cells-check' : 'PASS cells-check');
