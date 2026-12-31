@@ -24,7 +24,7 @@ export function parseJson(json: unknown): any {
 export const namesIn = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(isCacheFileName) : [];
 
-/** The cache key of the file called `name`: what `keyFor` gives its url. */
+/** The cache key of the file called `name`: the part that names its url. */
 export function cacheKeyOfFile(name: string): string {
   return name.slice(KEY_PREFIX.length + 1).split('.')[0]!;
 }

@@ -1,5 +1,5 @@
 /**
- * TASK-006 — bounded start retry on fresh random ports.
+ * Bounded start retry on fresh random ports.
  *
  * UC-StartCacheServer steps 5-6: on a native start rejection with attempts
  * remaining, retry on a FRESH portGenerate() port (after stopping the
@@ -10,7 +10,7 @@
  * and TS-ERR-SERVER_START_FAILED, plus the boundary rows (no 4th call, ports
  * in 49152-65535 and distinct, no extra port on first-attempt success).
  */
-import { CacheManager } from '../ProxyCacheManager';
+import { CacheManager, __resetServerStateForTests } from '../ProxyCacheManager';
 import {
   MAX_PORT,
   MAX_START_RETRIES,
@@ -23,35 +23,31 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 
 const REQUESTED_PORT = 50123;
 
-// the JS mock's inferred signature resolves boolean; the real contract
-// resolves the bound port (number) — cast for number-typed one-shot impls
-const startMock = NativeProxyMock.start as jest.Mock;
+const rustServe = NativeProxyMock.rustServe as jest.Mock;
 
 const attemptedPorts = (): number[] =>
-  startMock.mock.calls.map(([port]: [number, string]) => port);
+  rustServe.mock.calls.map((call: unknown[]) => call[0] as number);
 
-describe('TASK-006: bounded start retry on fresh random ports', () => {
+const taken = () => Promise.reject(new Error('EADDRINUSE'));
+
+describe('bounded start retry on fresh random ports', () => {
   let manager: CacheManager;
 
   beforeEach(() => {
     resetTestHarness();
-    manager = new CacheManager('port-retry-test', true);
+    __resetServerStateForTests();
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
   });
+
+  afterEach(() => manager.disableBridgeServer());
 
   it('MAX_START_RETRIES is the single constant, set to 3', () => {
     expect(MAX_START_RETRIES).toBe(3);
   });
 
   it('TS-ERR-PORT_BIND_FAILED: reject once → retried on a fresh distinct port → ready', async () => {
-    // one-shot impls only: the knob-driven base implementation stays intact
-    startMock
-      .mockImplementationOnce(() => {
-        const rejection = Promise.reject(new Error('EADDRINUSE'));
-        rejection.catch(() => {});
-        return rejection;
-      })
-      // second attempt: resolve with the requested port (native echo)
-      .mockImplementationOnce((port: number) => Promise.resolve(port));
+    rustServe.mockImplementationOnce(taken);
 
     await manager.enableBridgeServer(REQUESTED_PORT);
 
@@ -62,12 +58,15 @@ describe('TASK-006: bounded start retry on fresh random ports', () => {
     expect(ports[1]).toBeGreaterThanOrEqual(MIN_PORT);
     expect(ports[1]).toBeLessThanOrEqual(MAX_PORT);
     // the half-started native server was stopped before the retry
-    expect(NativeProxyMock.stop).toHaveBeenCalled();
+    expect(NativeProxyMock.rustStop).toHaveBeenCalled();
     expect(manager.serverState).toEqual({ status: 'ready', port: ports[1] });
   });
 
   it('TS-INV-02/TS-INV-03/TS-ERR-SERVER_START_FAILED: 3 rejections → failed, exactly 3 calls on 3 distinct in-range ports, notification fired', async () => {
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rustServe
+      .mockImplementationOnce(taken)
+      .mockImplementationOnce(taken)
+      .mockImplementationOnce(taken);
     const recorder = recordEvents(SERVER_START_FAILED_EVENT);
 
     await expect(manager.enableBridgeServer(REQUESTED_PORT)).rejects.toThrow(
@@ -85,7 +84,7 @@ describe('TASK-006: bounded start retry on fresh random ports', () => {
       expect(port).toBeLessThanOrEqual(MAX_PORT);
     }
     // terminal observable state — no silent dead server
-    expect(manager.serverState).toEqual({ status: 'failed', port: null });
+    expect(manager.serverState).toMatchObject({ status: 'failed', port: null });
     expect(recorder.events).toEqual([
       { reason: 'EADDRINUSE', attempts: MAX_START_RETRIES },
     ]);
@@ -94,15 +93,10 @@ describe('TASK-006: bounded start retry on fresh random ports', () => {
 
   it('boundary: first-attempt success makes exactly one native call and generates no extra port', async () => {
     const portGenerateSpy = jest.spyOn(util, 'portGenerate');
-    NativeProxyMock.__setStartResult(REQUESTED_PORT);
 
     await manager.enableBridgeServer(REQUESTED_PORT);
 
-    expect(NativeProxyMock.start).toHaveBeenCalledTimes(1);
-    expect(NativeProxyMock.start).toHaveBeenCalledWith(
-      REQUESTED_PORT,
-      'port-retry-test'
-    );
+    expect(attemptedPorts()).toEqual([REQUESTED_PORT]);
     expect(portGenerateSpy).not.toHaveBeenCalled();
     expect(manager.serverState).toEqual({
       status: 'ready',
@@ -118,13 +112,7 @@ describe('TASK-006: bounded start retry on fresh random ports', () => {
       .spyOn(util, 'portGenerate')
       .mockReturnValueOnce(REQUESTED_PORT)
       .mockReturnValueOnce(REQUESTED_PORT + 1);
-    startMock
-      .mockImplementationOnce(() => {
-        const rejection = Promise.reject(new Error('EADDRINUSE'));
-        rejection.catch(() => {});
-        return rejection;
-      })
-      .mockImplementationOnce((port: number) => Promise.resolve(port));
+    rustServe.mockImplementationOnce(taken);
 
     await manager.enableBridgeServer(REQUESTED_PORT);
 

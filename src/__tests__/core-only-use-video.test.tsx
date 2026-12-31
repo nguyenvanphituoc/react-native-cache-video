@@ -35,8 +35,6 @@ const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
 const { FALLBACK_WARNINGS, THRESH_HOLD_TIMEOUT } =
   require('../Utils/constants') as typeof import('../Utils/constants');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
 
 const mock = NativeProxyMock as any;
 const rustServe = mock.rustServe as jest.Mock;
@@ -94,7 +92,6 @@ beforeEach(() => {
   resetTestHarness();
   rustServe.mockImplementation(serve);
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
 });

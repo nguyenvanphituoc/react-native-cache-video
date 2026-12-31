@@ -11,15 +11,11 @@ import {
 
 const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ['Date', 'setImmediate', 'nextTick'] });
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
 });
 

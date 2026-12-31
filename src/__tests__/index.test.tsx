@@ -8,8 +8,6 @@
  */
 import { AppState, DeviceEventEmitter, NativeModules } from 'react-native';
 
-import { HttpProxy } from '../Libs/httpProxy';
-import { SimpleSessionProvider } from '../Libs/session';
 import { HLS_CACHING_RESTART } from '../Utils/constants';
 import {
   emitAppStateChange,
@@ -33,40 +31,10 @@ describe('regression net: jest test infrastructure', () => {
     expect(lib.useIsForeground).toBeDefined();
   });
 
-  it('blob-util mock: dataTask resolves scripted data and respInfo.headers', async () => {
-    BlobUtilMock.__setFetchResponse({
-      data: '#EXTM3U',
-      headers: { 'Content-Type': 'application/vnd.apple.mpegurl' },
-    });
-
-    const session = new SimpleSessionProvider();
-    const res = await session.dataTask('https://cdn.example.com/master.m3u8', {
-      responseEncoding: 'utf8',
-    });
-
-    expect(res.data).toBe('#EXTM3U');
-    expect(res.respInfo.headers).toEqual({
-      'Content-Type': 'application/vnd.apple.mpegurl',
-    });
-  });
-
-  it('blob-util mock: supports path: downloads plus fs stat/mv/exists/unlink', async () => {
+  it('blob-util mock: supports fs stat/mv/exists/unlink', async () => {
     const cachedPath = '/mock/CacheDir/react-native-cache-video/video.mp4';
     const movedPath = '/mock/CacheDir/react-native-cache-video/video-moved.mp4';
-    BlobUtilMock.__setFetchResponse({
-      data: 'BINARY-VIDEO-BYTES',
-      headers: { 'Content-Type': 'video/mp4' },
-    });
-
-    const session = new SimpleSessionProvider();
-    const res = await session.dataTask('https://cdn.example.com/video.mp4', {
-      overwrite: true,
-      fileCache: true,
-      path: cachedPath,
-    });
-
-    // blob-util resolves data to the file path when config({ path }) is used
-    expect(res.data).toBe(cachedPath);
+    BlobUtilMock.__seedFile(cachedPath, 'BINARY-VIDEO-BYTES');
     await expect(BlobUtilMock.fs.exists(cachedPath)).resolves.toBe(true);
 
     const stat = await BlobUtilMock.fs.stat(cachedPath);
@@ -96,22 +64,6 @@ describe('regression net: jest test infrastructure', () => {
     ).rejects.toThrow('address in use');
 
     expect(NativeProxyMock.start).toHaveBeenCalledTimes(2);
-  });
-
-  it('native proxy mock: is wired through the library HttpProxy + DeviceEventEmitter', () => {
-    const onResponse = jest.fn();
-    HttpProxy.start(8081, 'cache-video-test', onResponse);
-    expect(NativeProxyMock.start).toHaveBeenCalledWith(
-      8081,
-      'cache-video-test'
-    );
-
-    const rawRequest = { requestId: 'r1', type: 'GET', url: '/master.m3u8' };
-    DeviceEventEmitter.emit('httpServerResponseReceived', rawRequest);
-    expect(onResponse).toHaveBeenCalledWith(rawRequest);
-
-    HttpProxy.stop();
-    expect(NativeProxyMock.stop).toHaveBeenCalledTimes(1);
   });
 
   it('DeviceEventEmitter harness: records emitted events until stopped', () => {

@@ -1,7 +1,8 @@
+import { lookupInCore } from '../Libs/rustCore';
 import { FALLBACK_WARNINGS, type FallbackReason } from '../Utils/constants';
 import { isHLSUrl, reverseProxyURL } from '../Utils/util';
 import { subscribeServerState } from './readiness';
-import { coreMissing, usesCore, type ManagerState } from './state';
+import { coreMissing, coreServes, type ManagerState } from './state';
 
 // How long the video hook waits for the server before it plays the origin.
 export const SERVER_WAIT_MS = 2000;
@@ -33,10 +34,39 @@ export function warnProviderMissing(s: ManagerState): void {
   }
 }
 
+export const warnCoreMissing = () =>
+  console.warn(FALLBACK_WARNINGS.CORE_MISSING);
+
+/**
+ * The cached file of `url`, for a player. Only the core knows what it holds:
+ * anything it cannot say is a miss, and the caller plays the origin.
+ */
+export async function getCachedFileAsync(
+  s: ManagerState,
+  url: string
+): Promise<string | undefined> {
+  // no url → defined no-op: caller keeps its (missing) origin source
+  if (!url) {
+    return undefined;
+  }
+  if (coreMissing(s)) {
+    warnCoreMissing();
+    return undefined;
+  }
+  if (!coreServes(s)) {
+    return undefined;
+  }
+  try {
+    return (await lookupInCore(url)).path;
+  } catch (_error) {
+    return undefined;
+  }
+}
+
 /**
  * UC-ResolvePlaybackUrl (issue #8): ALWAYS returns a playable string — the
  * cache-proxied URL when the server is ready and the URL is a proxyable HLS
- * playlist, otherwise the ORIGINAL url plus exactly ONE console warning
+ * playlist or plain video, otherwise the ORIGINAL url plus exactly ONE console warning
  * naming the actual cause (INV-01/INV-02; the generic "invalid url or
  * port" is retired). Never throws, never returns null.
  */
@@ -77,7 +107,7 @@ export function playbackUrlFor(
     if (!isHLSUrl(forUrl)) {
       // The Rust core also serves a plain video file (REQ-26): the fragment
       // stays on the player's side, the query goes to the origin.
-      if (s.engine === 'core' && isCorePlainVideoUrl(forUrl)) {
+      if (isCorePlainVideoUrl(forUrl)) {
         return reverseProxyURL(
           forUrl.replace(/#.*$/, ''),
           port!,
@@ -157,11 +187,6 @@ export async function playableUrl(
     hls = isHLSUrl(url);
   } catch (_error) {
     return fallbackToOrigin(url, 'INVALID_URL');
-  }
-  const core = usesCore(s);
-  if (!hls && !core) {
-    // the JavaScript engine's files need no server
-    return cachedOrOrigin(cache, url);
   }
   if (!hls && !isCorePlainVideoUrl(url)) {
     return fallbackToOrigin(url, 'UNSUPPORTED_URL');

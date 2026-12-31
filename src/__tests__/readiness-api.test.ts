@@ -23,10 +23,19 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 
 const PORT = 50123;
 
-const startMock = NativeProxyMock.start as jest.Mock;
+const rustServe = NativeProxyMock.rustServe as jest.Mock;
 
 // flush pending microtasks so in-flight promise chains settle
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// every attempt of one start is refused
+const rejectStart = () => {
+  const taken = () => Promise.reject(new Error('EADDRINUSE'));
+  rustServe
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken);
+};
 
 describe('TASK-007: readiness query/subscribe API', () => {
   let manager: CacheManager;
@@ -34,15 +43,17 @@ describe('TASK-007: readiness query/subscribe API', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    manager = new CacheManager('readiness-test', true);
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
   });
+
+  afterEach(() => manager.disableBridgeServer());
 
   it('getServerState() returns {idle, null} synchronously before any start', () => {
     expect(getServerState()).toEqual({ status: 'idle', port: null });
   });
 
   it('TS-INV-01: subscriber attaching AFTER ready immediately receives {ready, port}', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     const cb = jest.fn();
@@ -62,7 +73,6 @@ describe('TASK-007: readiness query/subscribe API', () => {
     });
     expect(seen).toEqual([{ status: 'idle', port: null }]);
 
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     expect(seen).toEqual([
@@ -76,7 +86,6 @@ describe('TASK-007: readiness query/subscribe API', () => {
   it('TS-INV-03: legacy RNCV_HLS_CACHING_RESTART listener receives the port on confirmed start', async () => {
     const recorder = recordEvents(HLS_CACHING_RESTART);
 
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     expect(recorder.events).toEqual([PORT]);
@@ -86,7 +95,10 @@ describe('TASK-007: readiness query/subscribe API', () => {
   it('legacy event carries the NATIVE bound port, not the requested one', async () => {
     const recorder = recordEvents(HLS_CACHING_RESTART);
 
-    NativeProxyMock.__setStartResult(51000);
+    const serve = rustServe.getMockImplementation()!;
+    rustServe.mockImplementationOnce((_port, folder, denylist) =>
+      serve(51000, folder, denylist)
+    );
     await manager.enableBridgeServer(PORT);
 
     expect(recorder.events).toEqual([51000]);
@@ -96,7 +108,7 @@ describe('TASK-007: readiness query/subscribe API', () => {
   it('no timer-driven emit: nothing fires while the native start is still pending', async () => {
     jest.useFakeTimers();
     const recorder = recordEvents(HLS_CACHING_RESTART);
-    startMock.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    rustServe.mockImplementationOnce(() => new Promise(() => {})); // never settles
 
     // deliberately not awaited — the promise can never settle
     manager.enableBridgeServer(PORT);
@@ -113,14 +125,16 @@ describe('TASK-007: readiness query/subscribe API', () => {
     const recorder = recordEvents(HLS_CACHING_RESTART);
     const cb = jest.fn();
     subscribeServerState(cb);
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
 
     await expect(manager.enableBridgeServer(PORT)).rejects.toThrow(
       'EADDRINUSE'
     );
 
     expect(recorder.events).toEqual([]);
-    expect(cb).toHaveBeenLastCalledWith({ status: 'failed', port: null });
+    expect(cb).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'failed', port: null })
+    );
     recorder.stop();
   });
 
@@ -131,7 +145,6 @@ describe('TASK-007: readiness query/subscribe API', () => {
 
     unsubscribe();
 
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
     manager.disableBridgeServer();
 
@@ -145,13 +158,11 @@ describe('TASK-007: readiness query/subscribe API', () => {
     expect(() => (subscribeServerState as any)()).toThrow(TypeError);
 
     // subsequent transitions call nothing and crash nothing
-    NativeProxyMock.__setStartResult(PORT);
     await expect(manager.enableBridgeServer(PORT)).resolves.toBeUndefined();
     expect(getServerState()).toEqual({ status: 'ready', port: PORT });
   });
 
   it('disable lands {idle, null} on query and subscribers alike', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
     const cb = jest.fn();
     subscribeServerState(cb);

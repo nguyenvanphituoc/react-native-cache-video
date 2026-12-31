@@ -43,9 +43,6 @@ jest.mock('../Hooks/useIsForeground', () => ({ useIsForeground: () => true }));
 
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 const jsStart = mock.start as jest.Mock;
 const rustServe = mock.rustServe as jest.Mock;
@@ -56,7 +53,6 @@ beforeEach(() => {
   resetTestHarness();
   rustServe.mockImplementation(originalServe);
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
 });

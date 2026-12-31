@@ -1,17 +1,14 @@
 /**
- * With the Rust core as the engine, an MP4 address gets a core address, so a
- * player reaches the core's MP4 path through the proxy (REQ-26). Other non-HLS
- * addresses stay refused, and the legacy engine is unchanged.
+ * An MP4 address gets a core address, so a player reaches the core's MP4 path
+ * through the proxy (REQ-26). Other non-HLS addresses stay refused.
  */
 import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 import { resetTestHarness } from '../__mock__/harness';
 
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-const { getOriginURL } =
-  require('../Utils/util') as typeof import('../Utils/util');
+const { URL: LibraryURL } =
+  require('../Utils/url') as typeof import('../Utils/url');
 const { FALLBACK_WARNINGS } =
   require('../Utils/constants') as typeof import('../Utils/constants');
 
@@ -23,14 +20,13 @@ const newManager = () => new CacheManager('core-mp4-route-test', true);
 const secretOf = (address: string) =>
   /[?&]__rncv_secret=([^&]*)/.exec(address)?.[1];
 const originOf = (address: string) =>
-  getOriginURL(address.slice(address.indexOf('/', 'http://'.length)), PORT);
+  new LibraryURL(address).searchParams.get('__hls_origin_url');
 
 let warn: jest.SpyInstance;
 
 beforeEach(() => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
   warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -113,19 +109,6 @@ describe('REQ-26: an MP4 address is routed through the core', () => {
     );
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(FALLBACK_WARNINGS.APP_BACKGROUNDED);
-  });
-
-  it('26.5 on the JavaScript proxy an MP4 address is refused as before', async () => {
-    // never configured: the manager serves with the JavaScript proxy
-    const manager = newManager();
-    await manager.enableBridgeServer(PORT);
-    warn.mockClear();
-
-    expect(manager.reverseProxyURL('https://h.example/v.mp4')).toBe(
-      'https://h.example/v.mp4'
-    );
-    expect(warn).toHaveBeenCalledWith(FALLBACK_WARNINGS.UNSUPPORTED_URL);
-    manager.disableBridgeServer();
   });
 
   it.each([

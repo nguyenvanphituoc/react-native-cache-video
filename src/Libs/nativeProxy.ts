@@ -1,9 +1,8 @@
 // The one place that touches the native TurboModule. Everything else in the
-// library reaches it through this file: `HttpProxy` and `BridgeServer` (the
-// JavaScript proxy), `rustCore.ts` (the Rust core) and `session.ts`. It is not
-// exported from the package root; apps use `CacheManager`, the provider and
-// the hooks. `scripts/lint/native-seam.mjs` fails the lint when a file outside
-// `src/Libs/` imports it.
+// library reaches it through this file and `rustCore/` (the Rust core). It is
+// not exported from the package root; apps use `CacheManager`, the provider
+// and the hooks. `scripts/lint/native-seam.mjs` fails the lint when a file
+// outside `src/Libs/` imports it.
 import { NativeModules, Platform } from 'react-native';
 // Contract source of truth for the native seam (result-bearing start):
 // shapeup/fix-core-caching-bugs/spec/contracts/native-start.contract.md

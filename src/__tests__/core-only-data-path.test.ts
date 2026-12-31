@@ -3,7 +3,6 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 import { resetTestHarness } from '../__mock__/harness';
 import { CacheManager } from '../index';
 import { __resetServerStateForTests } from '../ProxyCacheManager';
-import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 
 const mock = NativeProxyMock as any;
 const added = () =>
@@ -31,7 +30,6 @@ let manager: CacheManager;
 beforeEach(async () => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
   manager = new CacheManager('react-native-cache-video', true);

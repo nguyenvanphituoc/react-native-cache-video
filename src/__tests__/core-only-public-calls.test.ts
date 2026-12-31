@@ -32,8 +32,6 @@ const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
 const { FALLBACK_WARNINGS } =
   require('../Utils/constants') as typeof import('../Utils/constants');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
 
 const mock = NativeProxyMock as any;
 const windows = () =>
@@ -79,7 +77,6 @@ async function mount<T>(
 beforeEach(() => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
 });

@@ -4,7 +4,6 @@ import {
   MAX_START_RETRIES,
   SERVER_START_FAILED_EVENT,
 } from '../Utils/constants';
-import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import {
   answerEviction,
   clearInCore,
@@ -17,7 +16,6 @@ import {
   parseCoreConfig,
   prefetchInCore,
   probeRustCore,
-  removedOption,
   removeKeyInCore,
   sendAppStateToCore,
   sendCoreConfig,
@@ -75,25 +73,22 @@ export async function startCoreSession(s: ManagerState): Promise<void> {
   await sendCoreConfig(config, { serving: true, indexing: true });
 }
 
-/** What the app handed to `configure`, checked; the Rust core is the engine. */
-export async function configure(
-  s: ManagerState,
-  config: CoreConfig
-): Promise<void> {
+/** What the app handed to `configure`, checked and given to the core. */
+export function configure(s: ManagerState, config: CoreConfig): Promise<void> {
+  const applied = applyConfig(s, config);
+  // kept without its rejection: the caller of `configure` has that
+  s.configuring = applied.catch(() => {});
+  return applied;
+}
+
+async function applyConfig(s: ManagerState, config: CoreConfig): Promise<void> {
   // Nothing is kept until every check has passed.
   const parsed = parseCoreConfig(config);
-  // from here, before the core is probed, the public calls are the core's
-  s.coreExpected = true;
-  if (CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor) {
-    throw removedOption('urlKeyExtractor', 'urlKeyExtractor');
-  }
   try {
     await probeRustCore();
   } catch (error) {
     const failure = error as CoreError;
-    // The engine is chosen all the same: a start now fails with this error
-    // and the JavaScript proxy does not take over.
-    s.engine = 'core';
+    // a start now fails with this error
     s.coreConfig = undefined;
     s.configFailure = failure;
     DeviceEventEmitter.emit(CORE_ERROR_EVENT, {
@@ -111,9 +106,7 @@ export async function configure(
   });
   const before = s.coreConfig && coreIndexPlan(s.coreConfig.cache);
   s.configFailure = undefined;
-  s.engine = 'core';
   s.coreConfig = parsed;
-  s.rustPlayback = true;
   if (serving && s.indexRunning && before) {
     const plan = coreIndexPlan(parsed.cache);
     if (plan.policy !== 0 && plan.policy === before.policy) {
@@ -144,7 +137,6 @@ export async function pushAppState(s: ManagerState): Promise<void> {
   s.appStatePushing = true;
   try {
     while (
-      s.engine === 'core' &&
       s.coreConfig &&
       s.serverState.status === 'ready' &&
       s.appStateSent !== s.appInBackground
@@ -238,7 +230,7 @@ export async function handleCorePoll(
 }
 
 function requireCore(s: ManagerState): void {
-  if (s.engine !== 'core' || !s.coreConfig) {
+  if (!s.coreConfig) {
     throw coreError(
       'NOT_CONFIGURED',
       'the Rust core is not configured: call configure() first'

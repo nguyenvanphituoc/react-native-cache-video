@@ -12,7 +12,7 @@ jest.mock('react-native/Libraries/AppState/AppState', () =>
   require('./src/__mock__/app-state')
 );
 
-// src/Libs/httpProxy.ts reads NativeModules.CacheVideoHttpProxy at import
-// time — inject the controllable mock before any test imports the library.
+// The library reaches the native module through NativeModules: the
+// controllable mock is put there before any test imports it.
 const { NativeModules } = require('react-native');
 NativeModules.CacheVideoHttpProxy = require('./src/__mock__/native-cache-video-http-proxy');

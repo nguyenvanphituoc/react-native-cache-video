@@ -1,9 +1,17 @@
 import { DeviceEventEmitter } from 'react-native';
 import type { RustIndexNotice } from '../Libs/rustCore';
 
-// Notice channel (DeviceEventEmitter, as REGISTRY_UPGRADED_EVENT): which owner
-// a start chose (`code: 'index-mode'`, `detail: 'core-index' | 'js-registry'`,
-// with a `reason` when the index could not start), and what the index tells
+// The playlist status of the proxy's answers: a diagnostic signal, never read
+// by the player.
+export const CACHE_STATUS_EVENT = 'RNCV_CACHE_STATUS';
+export type CacheStatus = 'HIT' | 'MISS' | 'STALE-FALLBACK';
+
+export function emitCacheStatus(key: string, status: CacheStatus) {
+  DeviceEventEmitter.emit(CACHE_STATUS_EVENT, { key, status });
+}
+
+// Notice channel (DeviceEventEmitter): that a start opened the index (`code:
+// 'index-mode'`, `detail: 'core-index'`), and what the index tells
 // (`index-damaged`, `index-empty`, …), each once.
 export const CACHE_INDEX_NOTICE_EVENT = 'RNCV_CACHE_INDEX_NOTICE';
 // `error.code` of a call that needs the core's index when none runs.

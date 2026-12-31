@@ -13,7 +13,6 @@ import { deriveIndexAndActivateWindow, usePrefetch } from './usePrefetch';
 import { CacheManager } from '../ProxyCacheManager';
 import { useAsyncCache } from './useCache';
 import { CacheManagerProvider } from './useProxyCacheProvider';
-import { FreePolicy, LFUPolicy, LFUSizePolicy } from '../Provider';
 
 describe('usePrefetch — TASK-013', () => {
   describe('deriveIndexAndActivateWindow (React-free core)', () => {
@@ -124,8 +123,8 @@ describe('usePrefetch — TASK-013', () => {
       expect(onIndex).not.toHaveBeenCalled();
     });
 
-    it('provider-missing guard convention: a real CacheManager without a setActiveWindow surface never crashes (feature-detected no-op)', () => {
-      const cacheManager = new CacheManager('react-native-cache-video', true);
+    it('a real CacheManager with no server running takes the window and never crashes', () => {
+      const cacheManager = new CacheManager();
       const onIndex = jest.fn();
 
       expect(() =>
@@ -138,8 +137,7 @@ describe('usePrefetch — TASK-013', () => {
         )
       ).not.toThrow();
 
-      // the real CacheManager does not (yet) implement setActiveWindow —
-      // the call is a silent no-op, but the derived index still updates.
+      // the window is kept for the next server, and the index updates.
       expect(onIndex).toHaveBeenCalledWith(0);
     });
 
@@ -184,11 +182,8 @@ describe('usePrefetch — TASK-013', () => {
       expect(typeof useAsyncCache).toBe('function');
       expect(typeof CacheManagerProvider).toBe('function');
       expect(typeof CacheManager).toBe('function');
-      expect(typeof FreePolicy).toBe('function');
-      expect(typeof LFUPolicy).toBe('function');
-      expect(typeof LFUSizePolicy).toBe('function');
 
-      const cm = new CacheManager('react-native-cache-video', true);
+      const cm = new CacheManager();
       expect(typeof cm.preCacheFor).toBe('function');
       expect(typeof cm.preCacheForList).toBe('function');
     });

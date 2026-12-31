@@ -48,9 +48,6 @@ const { CacheManagerProvider } =
   require('../Hooks/useProxyCacheProvider') as typeof import('../Hooks/useProxyCacheProvider');
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function mountProvider(initial: Record<string, unknown>) {
@@ -87,7 +84,6 @@ describe('<CacheManagerProvider config>', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    CacheKeyPolicy.setDefaultCacheKeyPolicy({});
     configure = jest.spyOn(CacheManager.prototype, 'configure');
     warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   });

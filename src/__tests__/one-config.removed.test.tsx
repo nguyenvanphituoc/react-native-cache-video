@@ -41,7 +41,7 @@ jest.mock('react', () => {
 
 jest.mock('../Hooks/useIsForeground', () => ({ useIsForeground: () => true }));
 
-const { CacheManagerProvider, LFUPolicy, MIGRATION_GUIDE } =
+const { CacheManagerProvider, MIGRATION_GUIDE } =
   require('../index') as typeof import('../index');
 const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
@@ -95,7 +95,7 @@ afterEach(() => {
 
 // Each removed name, how an app gives it, and a value it used to take.
 const PROPS: Array<[string, unknown]> = [
-  ['cachePolicy', new LFUPolicy(5)],
+  ['cachePolicy', {}],
   ['rustPlayback', true],
   ['devMode', true],
 ];

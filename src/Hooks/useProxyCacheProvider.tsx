@@ -50,10 +50,7 @@ export const CacheManagerContext = createContext<{
 }>({
   get cacheManager() {
     if (!unprovided) {
-      unprovided = new UnprovidedCacheManager(
-        'react-native-cache-video',
-        false
-      );
+      unprovided = new UnprovidedCacheManager();
       unprovided.isDefaultContext = true;
     }
     return unprovided;
@@ -184,15 +181,9 @@ export const CacheManagerProvider = (props: {
   }
   // Built once, on the first render only (a lazy useState initializer).
   // `useRef(new CacheManager(...))` constructed a manager on EVERY render
-  // (React discards all but the first), and each throwaway manager's
-  // BridgeServer constructor stopped the live native server in devMode
+  // (React discards all but the first), and one manager owns the native server
   // (IOC-03, IOC-08).
-  const [cacheManager] = useState(
-    () => new CacheManager('react-native-cache-video', false)
-  );
-  // Said while rendering: a child's effect runs before the ones below, and its
-  // calls must already be the core's.
-  cacheManager.coreExpected = true;
+  const [cacheManager] = useState(() => new CacheManager());
   // `done`: the result of the last `configure`; the server starts when it
   // passed. `start`: set while the app is in the foreground, so that a config
   // accepted after a refused one still starts the server.

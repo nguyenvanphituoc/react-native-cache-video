@@ -58,14 +58,18 @@ afterEach(() => {
 describe('REQ-28: importing the package', () => {
   it('28.1 calls no native method and builds no manager', async () => {
     const accessed = recordingModule(freshNativeModules());
+    const created = jest.spyOn(
+      require('../CacheManagerParts/state'),
+      'createState'
+    );
 
     const library = importLibrary();
     await flush();
 
     expect(typeof library.CacheManagerProvider).toBe('function');
     expect(accessed).toEqual([]);
-    // every manager makes the bridge server, so none was built
-    expect(library.BridgeServer.server).toBeUndefined();
+    // every manager makes its state, so none was built
+    expect(created).not.toHaveBeenCalled();
   });
 
   it('28.2 twice makes no call', async () => {

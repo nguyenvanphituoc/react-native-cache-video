@@ -7,9 +7,6 @@ import { resetTestHarness } from '../__mock__/harness';
 
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 const PORT = 50322;
 const GUIDE = 'docs/migration-rust-core.md';
@@ -28,7 +25,6 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 beforeEach(() => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -62,15 +58,6 @@ describe('REQ-18: removed options', () => {
     expect(error.message).toContain(GUIDE);
   });
 
-  it('18.2 a key function set the older way is refused too', async () => {
-    CacheKeyPolicy.setDefaultCacheKeyPolicy({ urlKeyExtractor: (u) => u });
-
-    const error = await rejection(newManager().configure({}));
-
-    expect(error.code).toBe('OPTION_REMOVED');
-    expect(error.field).toBe('urlKeyExtractor');
-  });
-
   it('18.2 legacyJsProxy no longer lets them through', async () => {
     const error = await rejection(
       newManager().configure({
@@ -83,9 +70,6 @@ describe('REQ-18: removed options', () => {
     expect(error.code).toBe('OPTION_REMOVED');
     expect(error.field).toBe('legacyJsProxy');
     expect(mock.start).not.toHaveBeenCalled();
-    expect(
-      CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor
-    ).toBeUndefined();
   });
 
   it('18.3 undefined is absent and is accepted', async () => {

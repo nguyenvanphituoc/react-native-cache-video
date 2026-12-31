@@ -8,8 +8,7 @@ import {
   getServerState,
   __resetServerStateForTests,
 } from '../ProxyCacheManager';
-import { cancelInRustCore, startRustCore } from '../Libs/rustCore';
-import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
+import { startRustCore } from '../Libs/rustCore';
 import {
   MAX_PORT,
   MIN_PORT,
@@ -33,9 +32,8 @@ describe('the life of the Rust server', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    CacheKeyPolicy.setDefaultCacheKeyPolicy({});
-    manager = new CacheManager('rust-lifecycle', true);
-    manager.rustPlayback = true;
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
   });
 
   afterEach(() => {
@@ -83,7 +81,11 @@ describe('the life of the Rust server', () => {
     );
 
     expect(triedPorts()).toHaveLength(3);
-    expect(getServerState()).toEqual({ status: 'failed', port: null });
+    expect(getServerState()).toEqual({
+      status: 'failed',
+      port: null,
+      error: { code: 'CORE_INIT_FAILED', message: 'address in use' },
+    });
     expect(failures).toEqual([{ reason: 'address in use', attempts: 3 }]);
   });
 
@@ -104,8 +106,6 @@ describe('the life of the Rust server', () => {
         code: 'RUST_START_FAILED',
       });
     }
-    NativeProxyMock.__setRustCancelRejection('bad value');
-    await expect(cancelInRustCore('a.m3u8', true)).resolves.toEqual([]);
   });
 
   it('recovers from a rejected port with a fresh one', async () => {
