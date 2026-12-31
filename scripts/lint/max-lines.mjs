@@ -22,7 +22,6 @@ export const LIMIT = 300;
 const EXTENSIONS = /\.(ts|tsx|js|jsx|mjs|cjs|rs|kt|java|m|mm|h|sh)$/;
 // Code the repository does not own, build output and generated files.
 const SKIPPED = [
-  /^ios\/GCDWebServer\//,
   /^\.yarn\//,
   /^(lib|build|artifacts)\//,
   /^plugin\/build\//,

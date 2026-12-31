@@ -26,7 +26,7 @@ SIZE_DIR="${RNCV_SIZE_DIR:-$RUST_REPO_ROOT/artifacts/size}"
 # Text of rust/src/model/origin/mod.rs and a symbol of rust/src/ffi/android/
 # that survive stripping.
 CORE_TEXT="rncv-core: origin certificate refused"
-CORE_JNI="Java_com_cachevideo_RustCore_start"
+CORE_JNI="Java_com_cachevideo_RustCore_serve"
 
 build_android() {
   local dir="$SIZE_DIR/android" apk="$RUST_REPO_ROOT/example/android/app/build/outputs/apk/release/app-release.apk"

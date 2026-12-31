@@ -80,6 +80,7 @@ pub(crate) fn index_dump() -> String {
 
 /// Registers files of a video: one `<bytes>\t<total or nothing>\t<name>` per
 /// line. The number of files indexed, or a negative code.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn index_register(owner: &str, files: &str) -> i32 {
     std::panic::catch_unwind(|| {
         let Some(index) = the_index() else {
@@ -108,10 +109,12 @@ pub(crate) fn index_register(owner: &str, files: &str) -> i32 {
     .unwrap_or(INVALID_ARGUMENT)
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn index_mark(owner: &str) {
     let _ = std::panic::catch_unwind(|| the_index().map(|index| index.mark(owner)));
 }
 
+#[cfg(not(target_os = "android"))]
 pub(crate) fn index_release(owner: &str) {
     let _ = std::panic::catch_unwind(|| the_index().map(|index| index.release(owner)));
 }

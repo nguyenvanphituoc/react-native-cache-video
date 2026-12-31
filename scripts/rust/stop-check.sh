@@ -112,7 +112,7 @@ expect() {
 }
 
 CORE_TEXT="rncv-core: origin certificate refused"
-CORE_JNI="Java_com_cachevideo_RustCore_start"
+CORE_JNI="Java_com_cachevideo_RustCore_serve"
 
 # fake_apk <file> <what the core library holds: none|empty|code|big>
 fake_apk() {

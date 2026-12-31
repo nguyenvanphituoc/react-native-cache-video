@@ -17,24 +17,6 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wmismatched-parameter-types"
 
-RCT_EXPORT_METHOD(rustStart: (id) port
-                  resolve: (RCTPromiseResolveBlock) resolve
-                  reject: (RCTPromiseRejectBlock) reject)
-{
-    if (RNCVRejectedForFewArguments(reject, @[port ?: NSNull.null, (id)resolve ?: NSNull.null])) {
-        return;
-    }
-#ifdef RNCV_HAS_RUST_CORE
-    if (!RNCVIsPort(port)) {
-        reject(@"RUST_START_FAILED", @"not a port", nil);
-        return;
-    }
-    RNCVSettleStart(rncv_core_start([(NSNumber *)port intValue]), resolve, reject);
-#else
-    reject(@"RUST_START_FAILED", @"the Rust core is not in this build", nil);
-#endif
-}
-
 RCT_EXPORT_METHOD(rustServe: (id) port
                   cacheFolder: (id) cacheFolder
                   denylist: (id) denylist
@@ -84,34 +66,6 @@ RCT_EXPORT_METHOD(rustPoll: (RCTPromiseResolveBlock) resolve
 #endif
 }
 
-RCT_EXPORT_METHOD(rustCancel: (id) playlistFile
-                  listed: (id) listed
-                  resolve: (RCTPromiseResolveBlock) resolve
-                  reject: (RCTPromiseRejectBlock) reject)
-{
-    if (RNCVRejectedForFewArguments(reject, @[playlistFile ?: NSNull.null, listed ?: NSNull.null,
-                                              (id)resolve ?: NSNull.null])) {
-        return;
-    }
-#ifdef RNCV_HAS_RUST_CORE
-    if (!RNCVIsBool(listed)) {
-        reject(@"RUST_CALL_FAILED", @"listed must be a boolean", nil);
-        return;
-    }
-    RNCVSettleCall(rncv_core_cancel(RNCVText(playlistFile), [(NSNumber *)listed boolValue] ? 1 : 0), resolve, reject);
-#else
-    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
-#endif
-}
-
-RCT_EXPORT_METHOD(rustSaveTotals: (id) cacheFolder
-                  totals: (id) totals)
-{
-#ifdef RNCV_HAS_RUST_CORE
-    rncv_core_save_totals(RNCVText(cacheFolder), RNCVText(totals));
-#endif
-}
-
 // The cache index: the rncv_core_index_* calls of rncv_core.h. A call that
 // takes a promise rejects for too few arguments before it uses any.
 RCT_EXPORT_METHOD(rustIndexStart: (id) folder
@@ -142,44 +96,6 @@ RCT_EXPORT_METHOD(rustIndexStart: (id) folder
                    resolve, reject);
 #else
     reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
-#endif
-}
-
-RCT_EXPORT_METHOD(rustIndexRegister: (id) owner
-                  files: (id) files
-                  resolve: (RCTPromiseResolveBlock) resolve
-                  reject: (RCTPromiseRejectBlock) reject)
-{
-    if (RNCVRejectedForFewArguments(reject, @[owner ?: NSNull.null, files ?: NSNull.null,
-                                              (id)resolve ?: NSNull.null])) {
-        return;
-    }
-#ifdef RNCV_HAS_RUST_CORE
-    if (RNCVText(owner) == NULL || RNCVText(files) == NULL) {
-        reject(@"RUST_CALL_FAILED", @"owner and files must be strings", nil);
-        return;
-    }
-    RNCVSettleCode(rncv_core_index_register(RNCVText(owner), RNCVText(files)), resolve);
-#else
-    reject(@"RUST_CALL_FAILED", @"the Rust core is not in this build", nil);
-#endif
-}
-
-RCT_EXPORT_METHOD(rustIndexMark: (id) owner)
-{
-#ifdef RNCV_HAS_RUST_CORE
-    if (RNCVText(owner) != NULL) {
-        rncv_core_index_mark(RNCVText(owner));
-    }
-#endif
-}
-
-RCT_EXPORT_METHOD(rustIndexRelease: (id) owner)
-{
-#ifdef RNCV_HAS_RUST_CORE
-    if (RNCVText(owner) != NULL) {
-        rncv_core_index_release(RNCVText(owner));
-    }
 #endif
 }
 

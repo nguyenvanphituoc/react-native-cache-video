@@ -25,51 +25,6 @@ pub extern "system" fn Java_com_cachevideo_RustCore_indexStart<'local>(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_cachevideo_RustCore_indexRegister<'local>(
-    mut env: JNIEnv<'local>,
-    _this: JObject<'local>,
-    owner: JString<'local>,
-    files: JString<'local>,
-) -> jint {
-    let mut text = |value: &JString| env.get_string(value).ok().map(String::from);
-    match (text(&owner), text(&files)) {
-        (Some(owner), Some(files)) => crate::index_register(&owner, &files),
-        _ => {
-            let _ = env.exception_clear();
-            crate::INVALID_ARGUMENT
-        }
-    }
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_cachevideo_RustCore_indexMark<'local>(
-    mut env: JNIEnv<'local>,
-    _this: JObject<'local>,
-    owner: JString<'local>,
-) {
-    match env.get_string(&owner).ok().map(String::from) {
-        Some(owner) => crate::index_mark(&owner),
-        None => {
-            let _ = env.exception_clear();
-        }
-    }
-}
-
-#[no_mangle]
-pub extern "system" fn Java_com_cachevideo_RustCore_indexRelease<'local>(
-    mut env: JNIEnv<'local>,
-    _this: JObject<'local>,
-    owner: JString<'local>,
-) {
-    match env.get_string(&owner).ok().map(String::from) {
-        Some(owner) => crate::index_release(&owner),
-        None => {
-            let _ = env.exception_clear();
-        }
-    }
-}
-
-#[no_mangle]
 pub extern "system" fn Java_com_cachevideo_RustCore_indexRemove<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,

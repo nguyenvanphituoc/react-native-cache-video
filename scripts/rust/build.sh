@@ -40,7 +40,7 @@ build_android() {
       die "$abi: a LOAD segment is not aligned to 16384: $(echo $aligns)"
     fi
     symbols="$("$NDK_BIN/llvm-nm" -D --defined-only "$lib")"
-    for symbol in init start serve secret stop poll cancel; do
+    for symbol in init serve secret stop poll; do
       grep -q " T Java_com_cachevideo_RustCore_$symbol\$" <<<"$symbols" ||
         die "$abi: JNI symbol for $symbol is not exported"
     done

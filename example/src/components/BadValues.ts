@@ -26,10 +26,7 @@ export async function badValuesRequested(): Promise<boolean> {
 }
 
 type Method =
-  | 'rustStart'
   | 'rustServe'
-  | 'rustCancel'
-  | 'rustSaveTotals'
   | 'rustSecret'
   | 'rustInit'
   | 'rustEvictionStart'
@@ -53,16 +50,7 @@ const port: Argument = ['port', 0, '5'];
 const folder: Argument = ['cacheFolder', '/rncv-bad-values/', 5];
 
 const METHODS: [Method, Argument[]][] = [
-  ['rustStart', [port]],
   ['rustServe', [port, folder, ['denylist', 'token\n', 5]]],
-  [
-    'rustCancel',
-    [
-      ['playlistFile', 'rncv-none.m3u8', 5],
-      ['listed', false, 'true'],
-    ],
-  ],
-  ['rustSaveTotals', [folder, ['totals', '1\trncv-none.ts\n', 5]]],
   ['rustSecret', []],
   // the methods of the Rust core as the default engine
   ['rustInit', []],

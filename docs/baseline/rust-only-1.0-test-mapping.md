@@ -12,6 +12,7 @@ names a test that does not exist, or when a row has neither a test nor a reason.
 
 | Removed test file | Replaced by | What it checked |
 |---|---|---|
+| `android/src/test/java/com/cachevideo/httpServer/ServerTest.kt` | none: it tested the removed Android server; the core's server is tested by `rust/tests/server_rules.rs` and `rust/tests/lifecycle.rs` | the removed Android server |
 | `src/__tests__/android-streamed-download-integration.test.ts` | `rust/tests/dl_disk.rs`, `rust/tests/dl_faults.rs` | streaming a download to disk |
 | `src/__tests__/android-streamed-download.cancel.test.ts` | `rust/tests/cancel.rs` | cancelling a streamed download |
 | `src/__tests__/android-streamed-download.stream.test.ts` | `rust/tests/dl_disk.rs`, `rust/tests/dl_memory.rs` | a large body without holding it in memory |

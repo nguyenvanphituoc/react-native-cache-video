@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::controller::http::Server;
+#[cfg(not(target_os = "android"))]
 use crate::model::download::save_total;
 use crate::model::log_ring as log;
 use crate::model::origin;
@@ -27,6 +28,7 @@ pub(super) fn journal() -> &'static Arc<Journal> {
 /// Starts a guarded server that keeps nothing, replacing one of that kind. A
 /// caching server stays, and its port is the answer. Returns the bound port, or
 /// a negative code. Never unwinds into the caller.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn start(port: i32) -> i32 {
     let Ok(port) = u16::try_from(port) else {
         return INVALID_ARGUMENT;
@@ -88,12 +90,14 @@ pub(crate) fn poll() -> Option<String> {
 }
 
 /// As `Journal::cancel`.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn cancel(playlist: &str, listed: bool) -> Option<String> {
     std::panic::catch_unwind(|| journal().cancel(playlist, listed)).ok()
 }
 
 /// The totals the app knows from before: `<total>\t<file name>` per line, for
 /// parts kept in `cache_folder`.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn save_totals(cache_folder: &str, totals: &str) {
     let _ = std::panic::catch_unwind(|| {
         let folder = PathBuf::from(cache_folder);

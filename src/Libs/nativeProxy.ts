@@ -4,8 +4,6 @@
 // and the hooks. `scripts/lint/native-seam.mjs` fails the lint when a file
 // outside `src/Libs/` imports it.
 import { NativeModules, Platform } from 'react-native';
-// Contract source of truth for the native seam (result-bearing start):
-// shapeup/fix-core-caching-bugs/spec/contracts/native-start.contract.md
 import type { Spec as HttpServerSpec } from '../NativeCacheVideoHttpProxy';
 
 const linkingError = () =>

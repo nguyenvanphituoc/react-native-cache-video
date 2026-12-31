@@ -40,6 +40,7 @@ impl Server {
     }
 
     /// As `start`, answering only requests that carry the new `secret`.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn start_guarded(port: u16, origin: Origin) -> io::Result<Self> {
         Self::listen(port, origin, None, Arc::default(), Some(new_secret()?))
     }

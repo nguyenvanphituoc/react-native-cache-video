@@ -11,8 +11,8 @@ import * as path from 'path';
 /**
  * Expo config plugin for react-native-cache-video.
  *
- * The library runs a localhost HTTP proxy (NanoHTTPD on Android, an Obj-C++ proxy on
- * iOS) and reverse-proxies video through `http://127.0.0.1:<port>`. Cleartext traffic to
+ * The library runs a localhost HTTP server (the Rust core, on both platforms) and
+ * reverse-proxies video through `http://127.0.0.1:<port>`. Cleartext traffic to
  * loopback is intrinsic to how the proxy serves cached bytes, so a prebuilt app needs:
  *   - Android: cleartext permitted to 127.0.0.1 / localhost (scoped, not blanket)
  *   - iOS:     an ATS exception for localhost / 127.0.0.1 (localhost is NOT ATS-exempt here —
