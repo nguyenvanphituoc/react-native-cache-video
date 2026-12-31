@@ -99,6 +99,7 @@ if (arg === '--self-test') {
     [judge({ 'a.ts': 400 }, { 'a.ts': 400 }).length === 0, 'a file at its baseline passes'],
     [judge({ 'a.ts': 401 }, { 'a.ts': 400 }).length === 1, 'a file over its baseline is refused'],
     [judge({ 'a.ts': 250 }, { 'a.ts': 400 }).length === 1, 'a stale baseline entry is refused'],
+    [judge({}, { 'a.ts': 400 }).length === 1, 'a baseline entry for a file that is gone is refused'],
     [judge({ 'a.ts': 300 }, {}).length === 0, 'a file exactly at the limit passes'],
   ];
   const failed = checks.filter(([ok]) => !ok);

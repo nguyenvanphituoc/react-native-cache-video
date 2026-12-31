@@ -2,30 +2,40 @@
 //! whose origin requests are checked by the platform certificate verifier, and
 //! the entry points the iOS and Android modules call. It carries no React
 //! Native type.
+//!
+//! Four layers, and dependencies point one way, `ffi` -> `controller` ->
+//! `view` -> `model` (checked by `scripts/lint/rust-mvc.mjs`):
+//!
+//! - `model`: what is cached, how it is fetched and kept, and the rules.
+//! - `view`: the answers made of it.
+//! - `controller`: the player's requests and the app's calls.
+//! - `ffi`: the C and JNI entry points, and what only they can reach.
 
-pub mod cache_name;
-mod download;
-pub use download::save_total;
-mod hop;
-pub mod index;
-pub mod keyrules;
-pub mod log;
-pub mod origin;
-pub mod originheaders;
-pub mod playlist;
-pub mod prefetch;
-mod registry;
-pub use registry::Journal;
-mod bridge;
-mod revocation;
-pub mod server;
+mod controller;
+mod ffi;
+mod model;
+mod view;
 
-#[cfg(target_os = "android")]
-mod android;
+// The public paths of the crate, as the tests and the entry points name them.
 #[cfg(not(target_os = "android"))]
-pub mod ios;
+pub use ffi::ios;
+pub use model::download::save_total;
+pub use model::log_ring as log;
+pub use model::policy::{cache_name, keyrules, originheaders};
+pub use model::registry::Journal;
+pub use model::{index, origin, prefetch};
 
-pub(crate) use bridge::*;
+pub mod playlist {
+    pub use crate::view::http::playlist::rewrite;
+}
+
+pub mod server {
+    pub use crate::controller::http::Server;
+    pub use crate::model::Cache;
+}
+
+// The calls the entry points make.
+pub(crate) use controller::bridge::*;
 
 /// What the C and JNI bridges return instead of a port.
 pub const INVALID_ARGUMENT: i32 = -1;
