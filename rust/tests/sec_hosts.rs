@@ -5,16 +5,23 @@
 
 mod common;
 
-use std::io;
-use std::net::{IpAddr, Ipv4Addr};
-use std::sync::MutexGuard;
-use std::time::Duration;
+use std::io::{self, Write};
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::videos::{call, one_at_a_time};
-use common::{denylist, respond, settle, Folder, Player, Upstream};
+use common::{denylist, read_head, respond, settle, Folder, Player, Upstream};
+use rcgen::{
+    date_time_ymd, BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa,
+    KeyPair, KeyUsagePurpose,
+};
 use rncv_core::ios::{rncv_core_allow_private_hosts, rncv_core_origin_headers};
 use rncv_core::origin::{is_public, Guard, Origin};
 use rncv_core::server::{Cache, Server};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::Value;
 
 const REFUSED: (u16, &[u8]) = (403, b"rncv-core: private origin refused");
@@ -35,13 +42,17 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
+        Self::over(|guard| Origin::guarded_by(|| true, Duration::from_secs(5), guard))
+    }
+
+    fn over(client: impl FnOnce(Guard) -> io::Result<Origin>) -> Self {
         let lock = one_at_a_time();
         let folder = Folder::new();
         let guard = Guard {
             allows: is_public,
             lookup,
         };
-        let origin = Origin::guarded_by(|| true, Duration::from_secs(5), guard).unwrap();
+        let origin = client(guard).unwrap();
         let cache = Cache {
             folder: folder.0.clone(),
             denylist: denylist(),
@@ -189,5 +200,80 @@ fn sends_the_origin_headers_to_no_other_host_after_a_redirect() {
         !second.head(0).contains("for-public-only"),
         "{}",
         second.head(0)
+    );
+}
+
+/// An `https` origin of `public.test`, under an authority made for the test,
+/// that sends every request on to `to`. Gives the authority, the port and the
+/// head of each request.
+fn https_redirecting(to: String) -> (CertificateDer<'static>, u16, Receiver<String>) {
+    let authority_key = KeyPair::generate().unwrap();
+    let mut params = CertificateParams::new(Vec::new()).unwrap();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    // Not the default name, which the server's certificate has.
+    let name = &mut params.distinguished_name;
+    name.push(DnType::CommonName, "rncv test authority");
+    let authority = params.self_signed(&authority_key).unwrap();
+
+    let key = KeyPair::generate().unwrap();
+    let mut params = CertificateParams::new(vec!["public.test".to_string()]).unwrap();
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    // Apple refuses a server certificate that is good for years.
+    let now = date_time_ymd(1970, 1, 1) + SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    (params.not_before, params.not_after) = (now - day, now + day * 30);
+    let leaf = params.signed_by(&key, &authority, &authority_key).unwrap();
+
+    // As the client under test: the other provider needs CMake.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+    let config = Arc::new(config);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (seen, heads) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let connection = ServerConnection::new(Arc::clone(&config)).unwrap();
+            let mut stream = StreamOwned::new(connection, stream.unwrap());
+            let _ = seen.send(read_head(&mut stream));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 X\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.conn.send_close_notify();
+            let _ = stream.flush();
+        }
+    });
+    (authority.der().clone(), port, heads)
+}
+
+#[test]
+fn sends_no_origin_header_after_a_redirect_from_https_to_http() {
+    let plain = Upstream::serving(200, b"moved");
+    // The same host, so that the rules name it on both sides of the redirect.
+    let (authority, port, secure) = https_redirecting(named(&plain, "public.test", "/b.mp4"));
+    let session = Session::over(|guard| Origin::trusting(authority, guard));
+    assert_eq!(allow(r#"["public.test"]"#)["code"], 0);
+    let rules = r#"[{"host":"public.test","headers":{"X-Key":"for-https-only"}}]"#;
+    assert_eq!(call(rncv_core_origin_headers, rules)["code"], 0);
+
+    let answer = session.ask(&format!("https://public.test:{port}/a.mp4"));
+    assert_eq!(answer, (200, b"moved".to_vec()));
+    let head = secure.try_recv().unwrap();
+    assert!(head.contains("for-https-only"), "{head}");
+    assert!(
+        !plain.head(0).contains("for-https-only"),
+        "{}",
+        plain.head(0)
     );
 }

@@ -13,7 +13,11 @@ use reqwest::header::{
 };
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, Url};
+use rustls::crypto::CryptoProvider;
+#[cfg(all(feature = "local-origins", not(target_os = "android")))]
+use rustls::pki_types::CertificateDer;
 use rustls::ClientConfig;
+use rustls_platform_verifier::Verifier;
 
 use super::guard::{is_allowed, Guard};
 use super::hop;
@@ -77,12 +81,33 @@ impl Origin {
         patience: Duration,
         guard: Guard,
     ) -> io::Result<Self> {
+        Self::judged_by(verifier_ready, patience, guard, Verifier::new)
+    }
+
+    /// As `guarded_by`, trusting the authority `root` (DER) beside the
+    /// platform's own: a test cannot make an `https` origin otherwise. A
+    /// shipped core is built without it.
+    #[cfg(all(feature = "local-origins", not(target_os = "android")))]
+    pub fn trusting(root: CertificateDer<'static>, guard: Guard) -> io::Result<Self> {
+        Self::judged_by(
+            || true,
+            READ_TIMEOUT,
+            guard,
+            |provider| Verifier::new_with_extra_roots([root], provider),
+        )
+    }
+
+    fn judged_by(
+        verifier_ready: fn() -> bool,
+        patience: Duration,
+        guard: Guard,
+        platform: impl FnOnce(Arc<CryptoProvider>) -> Result<Verifier, rustls::Error>,
+    ) -> io::Result<Self> {
         // Marked deprecated for lacking post-quantum key exchange; the
         // alternative provider needs CMake and is far larger.
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let verifier = rustls_platform_verifier::Verifier::new(Arc::clone(&provider))
-            .map_err(io::Error::other)?;
+        let verifier = platform(Arc::clone(&provider)).map_err(io::Error::other)?;
         #[cfg(target_os = "android")]
         let verifier = OcspOnlyPlatform::new(verifier);
         let tls = ClientConfig::builder_with_provider(provider)

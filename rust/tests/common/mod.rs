@@ -132,7 +132,8 @@ pub fn wait_at(gate: &Arc<Mutex<Receiver<()>>>) {
     let _ = gate.lock().unwrap().recv_timeout(PATIENCE);
 }
 
-fn read_head(stream: &mut TcpStream) -> String {
+/// The request up to its empty line.
+pub fn read_head(stream: &mut impl Read) -> String {
     let mut head = Vec::new();
     let mut byte = [0u8];
     while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {

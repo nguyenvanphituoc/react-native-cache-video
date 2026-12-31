@@ -12,7 +12,8 @@ crate-type = ["lib"]
 
 [features]
 # Lets the core fetch from the loopback address, for the tests and for app builds
-# that check it against a test origin. A shipped core is built without it, and
+# that check it against a test origin, and lets a test name a certificate
+# authority of its own to trust. A shipped core is built without it, and
 # scripts/release/pack-check.sh refuses one that was.
 local-origins = []
 
