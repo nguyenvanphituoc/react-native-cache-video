@@ -1,13 +1,17 @@
 import { FALLBACK_WARNINGS, type FallbackReason } from '../Utils/constants';
 import { isHLSUrl, reverseProxyURL } from '../Utils/util';
-import type { ManagerState } from './state';
+import { subscribeServerState } from './readiness';
+import { coreMissing, usesCore, type ManagerState } from './state';
 
-// A plain video the Rust core serves from its own path: `.mp4` or `.m4v`,
-// whatever the case, judged on the text before the query and the fragment. The
-// string is tested, not `URL.pathname`: bare React Native's URL appends a slash
-// to an address with no query, so `/v.mp4` becomes `/v.mp4/`.
+// How long the video hook waits for the server before it plays the origin.
+export const SERVER_WAIT_MS = 2000;
+
+// A plain video the Rust core serves from its own path: `.mp4`, `.m4v` or
+// `.mov`, whatever the case, judged on the text before the query and the
+// fragment. The string is tested, not `URL.pathname`: bare React Native's URL
+// appends a slash to an address with no query, so `/v.mp4` becomes `/v.mp4/`.
 const isCorePlainVideoUrl = (url: string): boolean =>
-  /\.(mp4|m4v)$/i.test(url.replace(/[?#].*$/, ''));
+  /\.(mp4|m4v|mov)$/i.test(url.replace(/[?#].*$/, ''));
 
 // Every fallback is observable (ConsoleSurface RULE-07): exactly one
 // reasoned warning per fallback event, then the original url unchanged —
@@ -16,6 +20,9 @@ function fallbackToOrigin(forUrl: string, reason: FallbackReason): string {
   console.warn(FALLBACK_WARNINGS[reason]);
   return forUrl;
 }
+
+const isWebUrl = (url: unknown): boolean =>
+  typeof url === 'string' && /^https?:\/\//i.test(url);
 
 /**
  * UC-ResolvePlaybackUrl (issue #8): ALWAYS returns a playable string — the
@@ -36,11 +43,14 @@ export function playbackUrlFor(
   }
   // 2. Only http(s) URLs can be proxied (non-string input degrades to the
   //    same defined fallback — TS-REQ-url-missing, no crash).
-  if (typeof forUrl !== 'string' || !/^https?:\/\//i.test(forUrl)) {
+  if (!isWebUrl(forUrl)) {
     return fallbackToOrigin(forUrl, 'INVALID_URL');
   }
   // 3. S1 read — every non-ready status names its cause.
   const { status, port } = s.serverState;
+  if (coreMissing(s)) {
+    return fallbackToOrigin(forUrl, 'CORE_MISSING');
+  }
   if (status === 'failed') {
     return fallbackToOrigin(forUrl, 'SERVER_START_FAILED');
   }
@@ -55,7 +65,7 @@ export function playbackUrlFor(
   //      original url (INV-01: playback never breaks).
   try {
     if (!isHLSUrl(forUrl)) {
-      // The Rust core also serves a plain MP4 file (REQ-26): the fragment
+      // The Rust core also serves a plain video file (REQ-26): the fragment
       // stays on the player's side, the query goes to the origin.
       if (s.engine === 'core' && isCorePlainVideoUrl(forUrl)) {
         return reverseProxyURL(
@@ -70,4 +80,86 @@ export function playbackUrlFor(
   } catch (_error) {
     return fallbackToOrigin(forUrl, 'INVALID_URL');
   }
+}
+
+// Until the server is ready or has failed, at most `SERVER_WAIT_MS`.
+function serverSettled(s: ManagerState): Promise<void> {
+  const settled = () =>
+    s.serverState.status === 'ready' || s.serverState.status === 'failed';
+  if (settled()) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve();
+    };
+    const timer = setTimeout(done, SERVER_WAIT_MS);
+    unsubscribe = subscribeServerState(() => {
+      if (settled()) {
+        done();
+      }
+    });
+  });
+}
+
+/** What the video hook asks of the manager for a plain video file. */
+export interface PlainVideoCache {
+  isDefaultContext: boolean;
+  getCachedFileAsync: (url: string) => Promise<string | undefined>;
+  preCacheFor: (url: string) => Promise<unknown>;
+}
+
+// The cached file, else the origin while it is fetched for the next time.
+async function cachedOrOrigin(
+  cache: PlainVideoCache,
+  url: string
+): Promise<string> {
+  const file = await cache.getCachedFileAsync(url);
+  if (file) {
+    return file;
+  }
+  cache.preCacheFor(url).catch(() => {});
+  return url;
+}
+
+/**
+ * The address a player is given for `url`: the loopback address of a playlist,
+ * the cached file of a video, else `url` with one warning naming why. Waits for
+ * a starting server at most `SERVER_WAIT_MS`.
+ */
+export async function playableUrl(
+  s: ManagerState,
+  cache: PlainVideoCache,
+  url: string
+): Promise<string> {
+  if (cache.isDefaultContext) {
+    return fallbackToOrigin(url, 'PROVIDER_MISSING');
+  }
+  let hls: boolean;
+  try {
+    if (!isWebUrl(url)) {
+      return fallbackToOrigin(url, 'INVALID_URL');
+    }
+    hls = isHLSUrl(url);
+  } catch (_error) {
+    return fallbackToOrigin(url, 'INVALID_URL');
+  }
+  const core = usesCore(s);
+  if (!hls && !core) {
+    // the JavaScript engine's files need no server
+    return cachedOrOrigin(cache, url);
+  }
+  if (!hls && !isCorePlainVideoUrl(url)) {
+    return fallbackToOrigin(url, 'UNSUPPORTED_URL');
+  }
+  if (!coreMissing(s)) {
+    await serverSettled(s);
+  }
+  if (hls || s.serverState.status !== 'ready') {
+    return playbackUrlFor(s, false, url);
+  }
+  return cachedOrOrigin(cache, url);
 }

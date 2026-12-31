@@ -10,7 +10,7 @@
 
 
 // The Rust-core methods of the protocol are implemented in the categories
-// CacheVideoHttpProxy+RustServer.mm and CacheVideoHttpProxy+RustPolicy.mm, which
+// CacheVideoHttpProxy+RustServer.mm, +RustPolicy.mm and +RustCache.mm, which
 // the compiler cannot see from here.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wprotocol"

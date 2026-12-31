@@ -34,6 +34,13 @@ const s = {
   rustBusy: [],
   rustReports: [],
   rustCancelBehavior: { kind: 'resolve', value: [] },
+  // The cache folder the server was given, the videos a lookup finds there
+  // (address -> bytes), the window and the addresses added besides it.
+  rustCacheFolder: '',
+  rustCached: new Map(),
+  rustWindow: null,
+  rustAdded: [],
+  rustPrefetchRefused: false,
   // The caching server's secret: a new one for each rustServe call.
   rustSecretBehavior: { kind: 'made' },
   // The core's cache index, as far as the app can tell. Off by default: a test
@@ -69,6 +76,11 @@ function resetState() {
   s.pendingDownloads.clear();
   s.rustCoreMissing = false;
   s.rustPort = 0;
+  s.rustCacheFolder = '';
+  s.rustCached = new Map();
+  s.rustWindow = null;
+  s.rustAdded = [];
+  s.rustPrefetchRefused = false;
   s.rustBusy = [];
   s.rustReports = [];
   s.rustCancelBehavior = { kind: 'resolve', value: [] };

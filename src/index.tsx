@@ -14,6 +14,7 @@ export {
   type CoreError,
   type CoreDumpEntry,
   type CoreExplainedKey,
+  type CoreLookup,
   type CoreStatus,
 } from './Libs/rustCore';
 export * from './Provider';

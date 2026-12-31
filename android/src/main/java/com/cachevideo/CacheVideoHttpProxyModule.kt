@@ -302,6 +302,36 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     rust.call(promise) { RustCore.explainKey(address) }
   }
 
+  // Lambdas, not method references: the library is loaded inside the call, so
+  // an app built without the core gets a rejection.
+  override fun rustLookup(address: String?, promise: Promise) {
+    rust.callWithText(address, "address", promise) { RustCore.lookup(it) }
+  }
+
+  override fun rustRemoveUrl(address: String?, promise: Promise) {
+    rust.callWithText(address, "address", promise) { RustCore.removeUrl(it) }
+  }
+
+  override fun rustPrefetchWindow(addresses: String?, promise: Promise) {
+    rust.callWithText(addresses, "addresses", promise) { RustCore.prefetchWindow(it) }
+  }
+
+  override fun rustPrefetchAdd(addresses: String?, promise: Promise) {
+    rust.callWithText(addresses, "addresses", promise) { RustCore.prefetchAdd(it) }
+  }
+
+  override fun rustPrefetchSegmentCount(count: String?, promise: Promise) {
+    rust.callWithText(count, "count", promise) { RustCore.prefetchSegmentCount(it) }
+  }
+
+  override fun rustSigningParams(params: String?, promise: Promise) {
+    rust.callWithText(params, "params", promise) { RustCore.signingParams(it) }
+  }
+
+  override fun rustAllowPrivateHosts(hosts: String?, promise: Promise) {
+    rust.callWithText(hosts, "hosts", promise) { RustCore.allowPrivateHosts(it) }
+  }
+
   override fun onHostResume() {
   }
 

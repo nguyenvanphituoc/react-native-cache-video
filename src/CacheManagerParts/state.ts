@@ -10,10 +10,12 @@ import type {
 import { FileBucket, type FileSystemManager } from '../Libs/fileSystem';
 import type { BridgeServer } from '../Libs/httpProxy';
 import type { CacheFileRepository } from '../Libs/verifiedWrite';
-import type {
-  CoreError,
-  ParsedCoreConfig,
-  RustIndexPolicy,
+import {
+  newCorePrefetch,
+  type CoreError,
+  type CorePrefetch,
+  type ParsedCoreConfig,
+  type RustIndexPolicy,
 } from '../Libs/rustCore';
 import { HLS_CACHING_RESTART, KEY_PREFIX } from '../Utils/constants';
 import { publishServerState, type ServerState } from './readiness';
@@ -86,6 +88,11 @@ export interface ManagerState {
   // Which engine the last configure chose; undefined when none was made, and the
   // older `rustPlayback` option decides as before.
   engine?: 'core' | 'legacy';
+  // A configuration for the core is on its way: a child of the provider calls
+  // before `configure` has set the engine.
+  coreExpected: boolean;
+  /** The window and the pre-cache addresses, for the core as engine. */
+  corePrefetch: CorePrefetch;
   coreConfig?: ParsedCoreConfig;
   // Eviction requests the policy was already given, and the lost-events total
   // already told to onLog.
@@ -132,7 +139,25 @@ export function createState(parts: ManagerParts): ManagerState {
     logLost: 0,
     appInBackground: false,
     appStatePushing: false,
+    coreExpected: false,
+    corePrefetch: newCorePrefetch(),
   };
+}
+
+/** The Rust core is the engine, or is about to be: every public call is its. */
+export function usesCore(s: ManagerState): boolean {
+  return s.engine === 'core' || (s.engine === undefined && s.coreExpected);
+}
+
+/** The core's caching server answers: the calls that live in it can be made. */
+export function coreServes(s: ManagerState): boolean {
+  return s.usingRustCore && s.serverState.status === 'ready';
+}
+
+export function coreMissing(s: ManagerState): boolean {
+  return (
+    (s.configFailure?.code ?? s.serverState.error?.code) === 'CORE_MISSING'
+  );
 }
 
 /** The absolute cache directory. */

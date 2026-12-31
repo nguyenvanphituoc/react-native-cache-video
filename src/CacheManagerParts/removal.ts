@@ -3,12 +3,46 @@ import { KEY_PREFIX } from '../Utils/constants';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { FileBucket } from '../Libs/fileSystem';
 import { bumpGeneration } from '../Libs/pinGenerationGuard';
+import { coreError, removeUrlInCore } from '../Libs/rustCore';
 import { clearIndexed, removeIndexed } from './indexOwner';
+import { indexUnavailable } from './notices';
+import { forgetPrefetch, stopPrefetch } from './preCacheDelegate';
 import { getCachedFileAsync, registryKeys } from './registry';
 import { cancelRustWrites, deleteRustFiles, unlinkIfThere } from './rustSync';
-import { cacheFolder, fileNameOf, type ManagerState } from './state';
+import {
+  cacheFolder,
+  coreServes,
+  fileNameOf,
+  usesCore,
+  type ManagerState,
+} from './state';
+
+// With the core as the engine it deletes; JavaScript touches no file. A core
+// that cannot be asked changes nothing and says so.
+async function removeInCore(s: ManagerState, url: string): Promise<void> {
+  if (typeof url !== 'string' || url === '') {
+    throw coreError('INVALID_ARGUMENT', 'url: expected a non-empty string', {
+      field: 'url',
+    });
+  }
+  forgetPrefetch(s, url);
+  if (s.configFailure) {
+    throw s.configFailure;
+  }
+  if (!coreServes(s)) {
+    throw indexUnavailable();
+  }
+  await removeUrlInCore(url);
+}
 
 export async function clearCache(s: ManagerState): Promise<void> {
+  if (usesCore(s)) {
+    stopPrefetch(s);
+    if (s.configFailure) {
+      throw s.configFailure;
+    }
+    return clearIndexed(s);
+  }
   if (s.indexMode) {
     return clearIndexed(s);
   }
@@ -41,6 +75,9 @@ export async function removeCachedVideo(
   s: ManagerState,
   url: string
 ): Promise<void> {
+  if (usesCore(s)) {
+    return removeInCore(s, url);
+  }
   // UC-NormalizeCacheKey consistency: the registry is keyed by
   // CacheKeyPolicy.keyFor(url) (matches putCachedFile/getCachedFile) — the
   // old `originURL.href` derivation here would silently miss the entry

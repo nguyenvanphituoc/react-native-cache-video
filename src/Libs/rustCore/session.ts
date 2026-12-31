@@ -67,6 +67,10 @@ export async function probeRustCore(): Promise<void> {
   }
 }
 
+// The core's signing list is process-wide: once a configuration named one, a
+// later one without it puts the default back.
+let signingParamsSent = false;
+
 /**
  * Sends what the core takes from the configuration. `serving`: a caching
  * server runs (prefetch lives in it); `indexing`: the index runs (the eviction
@@ -96,8 +100,32 @@ export async function sendCoreConfig(
   if (headed.code !== 0) {
     throw refusal(headed);
   }
+  const allowed = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustAllowPrivateHosts(
+      JSON.stringify(config.allowPrivateHosts)
+    )
+  );
+  if (allowed.code !== 0) {
+    throw refusal(allowed);
+  }
+  if (config.signingParams !== undefined || signingParamsSent) {
+    const signed = await nativeAnswer(() =>
+      CacheVideoHttpProxy.rustSigningParams(
+        JSON.stringify(
+          config.signingParams ??
+            getDefaultCacheKeyPolicy()?.denylistParams ??
+            []
+        )
+      )
+    );
+    if (signed.code !== 0) {
+      throw refusal(signed);
+    }
+    signingParamsSent = true;
+  }
   if (scope.serving) {
-    const { window, concurrency, runInBackground } = config.prefetch;
+    const { window, concurrency, runInBackground, segmentCount } =
+      config.prefetch;
     const fetched = await nativeAnswer(() =>
       CacheVideoHttpProxy.rustPrefetchConfigure(
         window,
@@ -107,6 +135,14 @@ export async function sendCoreConfig(
     );
     if (fetched.code !== 0) {
       throw refusal(fetched);
+    }
+    if (segmentCount !== undefined) {
+      const counted = await nativeAnswer(() =>
+        CacheVideoHttpProxy.rustPrefetchSegmentCount(String(segmentCount))
+      );
+      if (counted.code !== 0) {
+        throw refusal(counted);
+      }
     }
   }
   if (scope.indexing) {

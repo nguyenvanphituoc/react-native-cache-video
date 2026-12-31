@@ -45,6 +45,15 @@ export {
   type ParsedCoreConfig,
 } from './config';
 export { logWanted, answerEviction, type CoreLogInput } from './eviction';
+export { lookupInCore, removeUrlInCore, type CoreLookup } from './lookup';
+export {
+  newCorePrefetch,
+  isWebAddress,
+  nearestFirst,
+  sendWindow,
+  sendAdds,
+  type CorePrefetch,
+} from './prefetchWindow';
 export {
   explainKeyInCore,
   dumpCore,

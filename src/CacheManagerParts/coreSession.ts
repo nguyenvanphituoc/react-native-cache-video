@@ -114,6 +114,8 @@ export async function configure(
       { field: 'legacyJsProxy' }
     );
   }
+  // from here, before the core is probed, the public calls are the core's
+  s.coreExpected = engine === 'core';
   if (engine === 'legacy') {
     s.engine = 'legacy';
     s.configFailure = undefined;
@@ -339,5 +341,7 @@ export async function clear(s: ManagerState): Promise<number> {
 /** Prefetches the first videos of `urls`; how many the core took. */
 export async function prefetch(s: ManagerState, urls: string[]) {
   requireCore(s);
+  // the window the core holds is this one now, not the hooks' one
+  s.corePrefetch.sent = undefined;
   return prefetchInCore(urls);
 }

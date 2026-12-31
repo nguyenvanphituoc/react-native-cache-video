@@ -36,7 +36,8 @@ export type FallbackReason =
   | 'SERVER_START_FAILED'
   | 'APP_BACKGROUNDED'
   | 'INVALID_URL'
-  | 'UNSUPPORTED_URL';
+  | 'UNSUPPORTED_URL'
+  | 'CORE_MISSING';
 
 export const FALLBACK_WARNINGS: Record<FallbackReason, string> = {
   PROVIDER_MISSING:
@@ -50,4 +51,6 @@ export const FALLBACK_WARNINGS: Record<FallbackReason, string> = {
     'reverseProxyURL [INVALID_URL]: unsupported URL scheme — cannot proxy',
   UNSUPPORTED_URL:
     'reverseProxyURL [UNSUPPORTED_URL]: URL type not proxied — serving from origin',
+  CORE_MISSING:
+    'react-native-cache-video [CORE_MISSING]: the Rust core is not in this app — served from origin; rebuild the app',
 };

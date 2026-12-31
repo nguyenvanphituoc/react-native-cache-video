@@ -14,6 +14,7 @@ import {
 } from '../Libs/rustCore';
 import { failCore, pushAppState, startCoreSession } from './coreSession';
 import { chooseOwner } from './indexOwner';
+import { prefetchOnServerStart } from './preCacheDelegate';
 import { loadCacheFromStorage, saveCacheToStorage } from './registry';
 import { addRequestHandlers } from './requestHandlers';
 import { syncRustCore, unwatchRustCore, watchRustCore } from './rustSync';
@@ -147,6 +148,8 @@ export async function enableBridgeServer(
       if (cycle !== s.enableCycle) {
         return;
       }
+      // before 'ready': a call made by its listeners comes after these
+      prefetchOnServerStart(s);
     }
     // before 'ready': its listeners ask for the address at once
     s.proxySecret = started.secret;

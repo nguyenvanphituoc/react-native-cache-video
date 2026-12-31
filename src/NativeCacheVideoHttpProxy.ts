@@ -174,6 +174,18 @@ export interface Spec extends TurboModule {
   // `rules` is a JSON array of {host, headers}; `[]` puts none in force.
   rustOriginHeaders(rules: string): Promise<string>;
   rustExplainKey(address: string): Promise<string>;
+  // A video by its address (`rncv_core_lookup`, `rncv_core_remove_url`).
+  rustLookup(address: string): Promise<string>;
+  rustRemoveUrl(address: string): Promise<string>;
+  // `addresses` is a JSON array of strings: the window, or videos besides it.
+  rustPrefetchWindow(addresses: string): Promise<string>;
+  rustPrefetchAdd(addresses: string): Promise<string>;
+  // A whole number from 0, as text so that the core can refuse any other.
+  rustPrefetchSegmentCount(count: string): Promise<string>;
+  // JSON arrays: parameter names left out of every cache key, and the exact
+  // hosts that may be asked on a private address.
+  rustSigningParams(params: string): Promise<string>;
+  rustAllowPrivateHosts(hosts: string): Promise<string>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('CacheVideoHttpProxy');

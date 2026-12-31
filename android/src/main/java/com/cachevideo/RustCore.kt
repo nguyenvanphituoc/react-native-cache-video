@@ -89,4 +89,24 @@ internal object RustCore {
   external fun originHeaders(rules: String): String?
 
   external fun explainKey(address: String): String?
+
+  // The cache by address, the prefetch window and the settings, under the same
+  // contract as above.
+
+  external fun lookup(address: String): String?
+
+  external fun removeUrl(address: String): String?
+
+  external fun prefetchWindow(addresses: String): String?
+
+  external fun prefetchAdd(addresses: String): String?
+
+  /** `count` is a whole number as text. */
+  external fun prefetchSegmentCount(count: String): String?
+
+  /** `params` is a JSON array of query parameter names. */
+  external fun signingParams(params: String): String?
+
+  /** `hosts` is a JSON array of host names. */
+  external fun allowPrivateHosts(hosts: String): String?
 }

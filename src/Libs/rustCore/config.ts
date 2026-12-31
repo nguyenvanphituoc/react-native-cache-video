@@ -37,9 +37,18 @@ export interface ParsedCoreConfig {
     /** Keys the core never evicts. */
     protect?: string[];
   };
-  prefetch: { window: number; concurrency: number; runInBackground: boolean };
+  prefetch: {
+    window: number;
+    concurrency: number;
+    runInBackground: boolean;
+    /** Set only when the app named it: the core's own default is 3. */
+    segmentCount?: number;
+  };
   keyRules: CoreKeyRule[];
+  signingParams?: string[];
   originHeaders: CoreOriginHeaderRule[];
+  /** The core checks that each is one exact host. */
+  allowPrivateHosts: string[];
   logging: {
     level: CoreLogLevel;
     ringSize: number;
@@ -64,6 +73,7 @@ const TOP_LEVEL = [
   'cache',
   'prefetch',
   'keyRules',
+  'signingParams',
   'origin',
   'logging',
   'clear',
@@ -155,8 +165,9 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
     'window',
     'concurrency',
     'runInBackground',
+    'segmentCount',
   ]);
-  const prefetch = {
+  const prefetch: ParsedCoreConfig['prefetch'] = {
     window:
       prefetchIn.window === undefined
         ? CORE_DEFAULTS.prefetchWindow
@@ -171,15 +182,34 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
         : booleanOf(prefetchIn.runInBackground, 'prefetch.runInBackground'),
   };
 
+  if (prefetchIn.segmentCount !== undefined) {
+    prefetch.segmentCount = wholeNumber(
+      prefetchIn.segmentCount,
+      'prefetch.segmentCount',
+      0
+    );
+  }
+
   const keyRules =
     config.keyRules === undefined ? [] : parseKeyRules(config.keyRules);
+  const signingParams =
+    config.signingParams === undefined
+      ? undefined
+      : nameList(config.signingParams, 'signingParams');
 
-  const originIn = sectionOf(config, 'origin', ['headers']);
+  const originIn = sectionOf(config, 'origin', [
+    'headers',
+    'allowPrivateHosts',
+  ]);
   if (legacyJsProxy && config.origin !== undefined) {
     throw invalid('origin', 'absent with legacyJsProxy', config.origin);
   }
   const originHeaders =
     originIn.headers === undefined ? [] : parseOriginHeaders(originIn.headers);
+  const allowPrivateHosts =
+    originIn.allowPrivateHosts === undefined
+      ? []
+      : nameList(originIn.allowPrivateHosts, 'origin.allowPrivateHosts');
 
   const loggingIn = sectionOf(config, 'logging', [
     'level',
@@ -223,7 +253,9 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
     cache,
     prefetch,
     keyRules,
+    signingParams,
     originHeaders,
+    allowPrivateHosts,
     logging,
     clearOnStart,
   };

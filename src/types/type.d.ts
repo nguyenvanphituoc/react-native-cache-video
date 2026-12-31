@@ -222,8 +222,12 @@ export interface CoreConfig {
     concurrency?: number;
     /** default true. Has no effect while the provider stops the server in the background. */
     runInBackground?: boolean;
+    /** segments fetched of each video, from 0; default 3 */
+    segmentCount?: number;
   };
   keyRules?: CoreKeyRule[];
+  /** Query parameters left out of every cache key; empty or absent: the defaults. */
+  signingParams?: string[];
   /** What the core sends to origin servers. Rust core only. */
   origin?: {
     /**
@@ -239,6 +243,8 @@ export interface CoreConfig {
      * host of each hop: a header is sent only to a host a rule names.
      */
     headers?: CoreOriginHeaderRule[];
+    /** Hosts, each written in full, that may be asked on a private address. */
+    allowPrivateHosts?: string[];
   };
   logging?: {
     /** default `off` */

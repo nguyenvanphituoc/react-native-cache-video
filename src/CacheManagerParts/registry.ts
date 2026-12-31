@@ -4,11 +4,42 @@ import type {
   MemoryCachePolicyInterface,
   SegmentTotalLengthRecord,
 } from '../types/type';
-import { KEY_PREFIX } from '../Utils/constants';
+import { FALLBACK_WARNINGS, KEY_PREFIX } from '../Utils/constants';
 import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import { isTempCachePath, tempCachePathFor } from '../Libs/fileSystem';
+import { lookupInCore } from '../Libs/rustCore';
 import { MemoryCacheProvider } from '../Provider/MemoryCacheProvider';
-import { cacheFolder, localFileUrl, type ManagerState } from './state';
+import {
+  cacheFolder,
+  coreMissing,
+  coreServes,
+  localFileUrl,
+  usesCore,
+  type ManagerState,
+} from './state';
+
+export const warnCoreMissing = () =>
+  console.warn(FALLBACK_WARNINGS.CORE_MISSING);
+
+// With the core as the engine only the core knows what it holds. Anything it
+// cannot say is a miss: the caller plays the origin.
+async function cachedInCore(
+  s: ManagerState,
+  url: string
+): Promise<string | undefined> {
+  if (coreMissing(s)) {
+    warnCoreMissing();
+    return undefined;
+  }
+  if (!coreServes(s)) {
+    return undefined;
+  }
+  try {
+    return (await lookupInCore(url)).path;
+  } catch (_error) {
+    return undefined;
+  }
+}
 
 // - MARK: Asset registry v2 (TASK-004, UC-IngestHlsPlaylist/UC-EvictCacheAsset)
 // `version: 2` is the first version-tagged persisted-registry format — any
@@ -77,6 +108,10 @@ export async function getCachedFileAsync(
   // no url → defined no-op: caller keeps its (missing) origin source
   if (!url) {
     return undefined;
+  }
+
+  if (usesCore(s)) {
+    return cachedInCore(s, url);
   }
 
   const key = CacheKeyPolicy.keyFor(url);

@@ -1,3 +1,4 @@
+import { lookupInCore, type CoreLookup } from './Libs/rustCore';
 import type {
   SessionTaskInterface,
   PreCacheDelegate,
@@ -31,7 +32,7 @@ import * as Registry from './CacheManagerParts/registry';
 import * as Removal from './CacheManagerParts/removal';
 import * as RustSync from './CacheManagerParts/rustSync';
 import * as State from './CacheManagerParts/state';
-import { playbackUrlFor } from './CacheManagerParts/playbackUrl';
+import { playableUrl, playbackUrlFor } from './CacheManagerParts/playbackUrl';
 import { addPlaylistHandler } from './CacheManagerParts/playlistHandler';
 import { addSegmentHandler } from './CacheManagerParts/segmentHandler';
 import type { ServerState } from './CacheManagerParts/readiness';
@@ -147,6 +148,11 @@ export class CacheManager
     this._state.rustPlayback = value;
   }
 
+  // Set by the provider while it renders: its children call before `configure`.
+  set coreExpected(value: boolean) {
+    this._state.coreExpected = value;
+  }
+
   // Readable S1 (UC-StartCacheServer): consumers observe the server lifecycle
   // through this single state — never through optimistic flags.
   get serverState(): ServerState {
@@ -243,27 +249,20 @@ export class CacheManager
 
   // - MARK: PreCache section
   async preCacheForList(urls: string[]) {
-    await this._state.preCache?.preCacheForList(urls);
+    await PreCacheHooks.preCacheForList(this._state, urls);
   }
 
   async preCacheFor(url: string) {
-    return await this._state.preCache?.preCacheFor(url);
+    return await PreCacheHooks.preCacheFor(this._state, url);
   }
 
-  // Round-ledger D7: thin public passthrough to TASK-011/012's
-  // PrefetchWindow.setActiveWindow, making usePrefetch's already-wired call
-  // LIVE against the real CacheManager. The concrete instance is always a
-  // `PreCacheProvider` (see the constructor), so the cast is safe; `?.` keeps
-  // this a no-op if it's ever swapped for a `PreCacheInterface` without a
-  // `prefetchWindow`.
+  // What usePrefetch calls as the list scrolls.
   setActiveWindow(
     urls: string[],
     currentIndex: number,
     opts?: SetActiveWindowOpts
   ): PrefetchWindowChangedPayload | undefined {
-    return (
-      this._state.preCache as PreCacheProvider
-    )?.prefetchWindow?.setActiveWindow(urls, currentIndex, opts);
+    return PreCacheHooks.setActiveWindow(this._state, urls, currentIndex, opts);
   }
 
   // - MARK: PreCacheDelegate
@@ -295,6 +294,16 @@ export class CacheManager
 
   reverseProxyURL(forUrl: string): string {
     return playbackUrlFor(this._state, this.isDefaultContext, forUrl);
+  }
+
+  /** What the video hook plays for `url`, after waiting for the server. */
+  playableUrlFor(url: string): Promise<string> {
+    return playableUrl(this._state, this, url);
+  }
+
+  /** Whether the video at `url` is cached, under the key playback gives it. */
+  lookup(url: string): Promise<CoreLookup> {
+    return lookupInCore(url);
   }
 
   // - MARK: The core as the engine

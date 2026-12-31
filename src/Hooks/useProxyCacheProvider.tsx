@@ -221,6 +221,10 @@ export const CacheManagerProvider = ({
   const [cacheManager] = useState(
     () => new CacheManager('react-native-cache-video', devMode)
   );
+  // Said while rendering: a child's effect runs before the ones below, and its
+  // calls must already be the core's.
+  cacheManager.coreExpected =
+    config !== undefined && !(config as CoreConfig | null)?.legacyJsProxy;
   // The result of the last `configure`: the server starts after it, and only
   // when it passed. A mutable holder in state: no hook beyond the two in use.
   const [configured] = useState(() => ({
