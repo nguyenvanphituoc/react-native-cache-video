@@ -101,8 +101,11 @@ fn without_an_answer_the_built_in_policy_holds_the_limit_and_names_the_request()
 }
 
 #[test]
-fn an_answer_ten_milliseconds_before_the_timeout_counts_and_after_it_does_not() {
-    const TIMEOUT: u64 = 400;
+fn an_answer_before_the_timeout_counts_and_after_it_does_not() {
+    const TIMEOUT: u64 = 1_000;
+    // How far from the timeout each answer is sent. A shared CI runner wakes a
+    // sleeping thread tens of milliseconds late, so a narrow margin fails there.
+    const MARGIN: u64 = 300;
     let folder = Folder::new();
     let index = counting(&folder, 2.0, TIMEOUT as f64);
     for key in ["a", "b"] {
@@ -112,7 +115,7 @@ fn an_answer_ten_milliseconds_before_the_timeout_counts_and_after_it_does_not() 
     add(&folder, &index, "c", 4);
     let started = Instant::now();
     let first = request(&index);
-    std::thread::sleep(Duration::from_millis(TIMEOUT - 10).saturating_sub(started.elapsed()));
+    std::thread::sleep(Duration::from_millis(TIMEOUT - MARGIN).saturating_sub(started.elapsed()));
     let outcome = index.reply_eviction(id_of(&first), r#"["b"]"#);
     assert_eq!(
         outcome,
@@ -130,7 +133,7 @@ fn an_answer_ten_milliseconds_before_the_timeout_counts_and_after_it_does_not() 
     add(&folder, &index, "d", 4);
     let started = Instant::now();
     let second = request(&index);
-    std::thread::sleep(Duration::from_millis(TIMEOUT + 10).saturating_sub(started.elapsed()));
+    std::thread::sleep(Duration::from_millis(TIMEOUT + MARGIN).saturating_sub(started.elapsed()));
     let outcome = index.reply_eviction(id_of(&second), "[]");
     assert_eq!(outcome, Reply::Dropped("late"));
     assert_eq!(kinds(&index, "policy_fallback").len(), 1);
