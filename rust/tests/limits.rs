@@ -1,15 +1,20 @@
 //! How large an answer may be, how many players are served at once and how
-//! long a silent origin is waited for.
+//! long a silent origin is waited for. And the codes a refused argument of the
+//! C interface is answered with.
 
 mod common;
 
+use std::ffi::CString;
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpStream};
 use std::time::Duration;
 
+use common::videos::answered;
 use common::{denylist, eventually, proxied, respond, settle, Folder, Player, Upstream};
+use rncv_core::ios;
 use rncv_core::origin::Origin;
 use rncv_core::server::{Cache, Server};
+use serde_json::json;
 
 const MIB: usize = 1024 * 1024;
 const PLAYLIST_LIMIT: usize = 8 * MIB;
@@ -206,4 +211,62 @@ fn an_origin_that_stops_half_way_is_given_up_on() {
     assert!(!complete);
     settle();
     assert_eq!(folder.names(), Vec::<String>::new());
+}
+
+/// The numbers are written out: the app knows the codes by their value.
+#[test]
+fn a_refused_argument_of_the_c_interface_keeps_its_code() {
+    let folder = Folder::new();
+    let path = CString::new(folder.0.to_str().unwrap()).unwrap();
+    let relative = CString::new("cache").unwrap();
+    let not_utf8 = CString::new([b'/', 0xff, 0xfe]).unwrap();
+    let (good, null) = (path.as_ptr(), std::ptr::null());
+    let refused = json!({"code": -1, "error": "bad-argument"});
+
+    // SAFETY: every pointer is null or a string that outlives the calls.
+    unsafe {
+        // a port out of range, and a folder that names no place
+        assert_eq!(ios::rncv_core_start(70_000), -1);
+        for serve in [ios::rncv_core_serve, ios::rncv_core_serve_guarded] {
+            assert_eq!(serve(70_000, good, good), -1);
+            assert_eq!(serve(0, relative.as_ptr(), good), -1);
+        }
+
+        for bad in [null, not_utf8.as_ptr()] {
+            for serve in [ios::rncv_core_serve, ios::rncv_core_serve_guarded] {
+                assert_eq!(serve(0, bad, good), -1);
+                assert_eq!(serve(0, good, bad), -1);
+            }
+            assert_eq!(ios::rncv_core_index_register(bad, good), -1);
+            assert_eq!(ios::rncv_core_index_register(good, bad), -1);
+
+            for entry in [
+                ios::rncv_core_lookup,
+                ios::rncv_core_remove_url,
+                ios::rncv_core_prefetch_window,
+                ios::rncv_core_prefetch_add,
+                ios::rncv_core_prefetch_segment_count,
+                ios::rncv_core_signing_params,
+                ios::rncv_core_allow_private_hosts,
+            ] {
+                assert_eq!(answered(entry(bad)), refused);
+            }
+
+            // the older calls answer with nothing
+            for entry in [
+                ios::rncv_core_index_remove,
+                ios::rncv_core_eviction_protect,
+                ios::rncv_core_prefetch,
+                ios::rncv_core_key_rules,
+                ios::rncv_core_origin_headers,
+                ios::rncv_core_explain_key,
+            ] {
+                assert!(entry(bad).is_null());
+            }
+            assert!(ios::rncv_core_cancel(bad, 0).is_null());
+            assert!(ios::rncv_core_index_start(bad, 0, 0.0, 1).is_null());
+            assert!(ios::rncv_core_eviction_reply(1.0, bad).is_null());
+            assert!(ios::rncv_core_log_configure(bad, 1.0).is_null());
+        }
+    }
 }
