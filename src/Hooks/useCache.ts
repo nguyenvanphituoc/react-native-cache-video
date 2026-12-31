@@ -58,8 +58,9 @@ export const useAsyncCache = () => {
     async (url: string) => {
       if (cacheManager) {
         await cacheManager.removeCachedVideo(url);
-        // Clear our local state if this was the current video
-        if (url === currentVideoUrl.current) {
+        // Clear our local state if this was the current video; with no
+        // provider nothing was removed, and the video stays
+        if (!cacheManager.isDefaultContext && url === currentVideoUrl.current) {
           currentVideoUrl.current = undefined;
           setVideoUrl(undefined);
         }

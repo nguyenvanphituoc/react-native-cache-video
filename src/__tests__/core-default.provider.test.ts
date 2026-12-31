@@ -96,114 +96,20 @@ describe('REQ-16.6: the provider default', () => {
     );
   });
 
-  it('16.6 a cachePolicy with no config does not bring the JS proxy back', async () => {
-    mount({ cachePolicy: {} });
-    await flush();
-
-    expect(rustServe).toHaveBeenCalledTimes(1);
-    expect(jsStart).not.toHaveBeenCalled();
-  });
-
-  it('16.6 legacyJsProxy keeps the JS proxy reachable', async () => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mount({ config: { legacyJsProxy: true } });
-    await flush();
-
-    expect(jsStart).toHaveBeenCalledTimes(1);
-    expect(rustServe).not.toHaveBeenCalled();
-  });
-
-  it('16.6 rustPlayback false keeps the older JS path', async () => {
-    mount({ rustPlayback: false });
-    await flush();
-
-    expect(jsStart).toHaveBeenCalledTimes(1);
-    expect(rustServe).not.toHaveBeenCalled();
-  });
-
-  const { LFUPolicy, LFUSizePolicy, FreePolicy } =
-    require('../index') as typeof import('../index');
   const indexStartArgs = () => mock.rustIndexStart.mock.calls[0]!;
 
-  it('16.7 LFUPolicy(5) as cachePolicy bounds the core to 5 videos', async () => {
-    mount({ cachePolicy: new LFUPolicy(5) });
+  it.each([
+    ['maxVideos 5 bounds the core to 5 videos', { maxVideos: 5 }, 1, 5],
+    ['maxBytes gives the core its byte limit', { maxBytes: 2048 }, 2, 2048],
+    ['no cache section gives no limit', undefined, 0, 1],
+  ])('16.7 %s', async (_name, cache, policy, capacity) => {
+    mount({ config: { cache } });
     await flush();
 
     expect(rustServe).toHaveBeenCalledTimes(1);
     expect(jsStart).not.toHaveBeenCalled();
     expect(mock.rustIndexStart).toHaveBeenCalledTimes(1);
-    expect(indexStartArgs()[1]).toBe(1);
-    expect(indexStartArgs()[2]).toBe(5);
-  });
-
-  it('16.8 LFUSizePolicy gives the core its byte limit', async () => {
-    mount({ cachePolicy: new LFUSizePolicy(2) });
-    await flush();
-
-    expect(rustServe).toHaveBeenCalledTimes(1);
-    expect(indexStartArgs()[1]).toBe(2);
-    expect(indexStartArgs()[2]).toBe(2 * 1024 * 1024);
-  });
-
-  it('16.8 FreePolicy gives no limit and says so in one log line', async () => {
-    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
-    mount({ cachePolicy: new FreePolicy() });
-    await flush();
-
-    expect(rustServe).toHaveBeenCalledTimes(1);
-    expect(indexStartArgs()[1]).toBe(0);
-    const lines = log.mock.calls.filter((call) =>
-      String(call[0]).includes('FreePolicy')
-    );
-    expect(lines).toHaveLength(1);
-  });
-
-  it('16.9 a custom policy class is refused with OPTION_REMOVED and nothing starts', async () => {
-    class MyPolicy {
-      get dataSource() {
-        return undefined;
-      }
-      set dataSource(_value: unknown) {}
-      clear() {}
-      removeEntry() {}
-      onAccess() {}
-      onEvict() {}
-    }
-    const errors: any[] = [];
-    mount({
-      cachePolicy: new MyPolicy(),
-      onConfigError: (error: unknown) => errors.push(error),
-    });
-    await flush();
-
-    expect(errors).toHaveLength(1);
-    expect(errors[0].code).toBe('OPTION_REMOVED');
-    expect(errors[0].field).toBe('cachePolicy');
-    expect(errors[0].message).toContain('docs/migration-rust-core.md');
-    expect(rustServe).not.toHaveBeenCalled();
-    expect(jsStart).not.toHaveBeenCalled();
-    expect(mock.rustIndexStart).not.toHaveBeenCalled();
-  });
-
-  it('16.9 a custom policy with legacyJsProxy keeps the JS proxy', async () => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-    class MyPolicy {
-      get dataSource() {
-        return undefined;
-      }
-      set dataSource(_value: unknown) {}
-      clear() {}
-      removeEntry() {}
-      onAccess() {}
-      onEvict() {}
-    }
-    mount({
-      cachePolicy: new MyPolicy(),
-      config: { legacyJsProxy: true },
-    });
-    await flush();
-
-    expect(jsStart).toHaveBeenCalledTimes(1);
-    expect(rustServe).not.toHaveBeenCalled();
+    expect(indexStartArgs()[1]).toBe(policy);
+    expect(indexStartArgs()[2]).toBe(capacity);
   });
 });

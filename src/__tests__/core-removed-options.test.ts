@@ -38,7 +38,7 @@ const delegate = { didEvictHandler: async () => {} };
 
 describe('REQ-18: removed options', () => {
   it('18.1 a delegate is rejected with OPTION_REMOVED naming it and the guide', async () => {
-    const error = await rejection(newManager().configure({ delegate }));
+    const error = await rejection(newManager().configure({ delegate } as any));
 
     expect(error.code).toBe('OPTION_REMOVED');
     expect(error.field).toBe('delegate');
@@ -71,23 +71,21 @@ describe('REQ-18: removed options', () => {
     expect(error.field).toBe('urlKeyExtractor');
   });
 
-  it('18.2 with legacyJsProxy true they are accepted as before', async () => {
-    const manager = newManager();
-    await manager.configure({
-      legacyJsProxy: true,
-      delegate,
-      urlKeyExtractor: (url: string) => url.split('?')[0],
-      onAccess: () => {},
-      onEvict: () => {},
-    });
-    await manager.enableBridgeServer(PORT);
+  it('18.2 legacyJsProxy no longer lets them through', async () => {
+    const error = await rejection(
+      newManager().configure({
+        legacyJsProxy: true,
+        delegate,
+        urlKeyExtractor: (url: string) => url.split('?')[0],
+      } as any)
+    );
 
-    expect(mock.start).toHaveBeenCalledTimes(1);
-    expect(mock.rustServe).not.toHaveBeenCalled();
+    expect(error.code).toBe('OPTION_REMOVED');
+    expect(error.field).toBe('legacyJsProxy');
+    expect(mock.start).not.toHaveBeenCalled();
     expect(
       CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor
-    ).toBeInstanceOf(Function);
-    manager.disableBridgeServer();
+    ).toBeUndefined();
   });
 
   it('18.3 undefined is absent and is accepted', async () => {
@@ -97,7 +95,7 @@ describe('REQ-18: removed options', () => {
       urlKeyExtractor: undefined,
       onAccess: undefined,
       onEvict: undefined,
-    });
+    } as any);
     await manager.enableBridgeServer(PORT);
 
     expect(mock.rustServe).toHaveBeenCalledTimes(1);
@@ -118,7 +116,7 @@ describe('REQ-18: removed options', () => {
 
   it('18.4 a rejected configure leaves nothing behind; a valid one starts the core', async () => {
     const manager = newManager();
-    await rejection(manager.configure({ delegate }));
+    await rejection(manager.configure({ delegate } as any));
 
     // no native call, no engine
     expect(mock.rustInit).not.toHaveBeenCalled();

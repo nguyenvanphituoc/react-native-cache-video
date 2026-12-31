@@ -68,9 +68,6 @@ export function indexPlan(s: ManagerState): IndexPlan | undefined {
   if (s.engine === 'core' && s.coreConfig) {
     return coreIndexPlan(s.coreConfig.cache);
   }
-  if (s.engine === 'legacy') {
-    return undefined;
-  }
   if (!s.rustPlayback || !rustCoreCanServe() || s.customDelegate) {
     return undefined;
   }

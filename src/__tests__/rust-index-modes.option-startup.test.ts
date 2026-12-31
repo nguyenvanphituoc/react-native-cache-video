@@ -3,45 +3,6 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 import BlobUtilMock from '../__mock__/react-native-blob-util';
 import { recordEvents, resetTestHarness } from '../__mock__/harness';
 
-type Slot = { state?: unknown; deps?: unknown[]; cleanup?: () => void };
-const hooks = {
-  slots: [] as Slot[],
-  index: 0,
-  pending: [] as Array<() => void>,
-};
-
-jest.mock('react', () => {
-  const actual = jest.requireActual('react');
-  const next = (): number => hooks.index++;
-  return {
-    ...actual,
-    useState: (initial: unknown) => {
-      const i = next();
-      if (!hooks.slots[i]) {
-        hooks.slots[i] = {
-          state: typeof initial === 'function' ? initial() : initial,
-        };
-      }
-      return [hooks.slots[i]!.state, () => {}];
-    },
-    useEffect: (effect: () => any, deps: unknown[]) => {
-      const i = next();
-      const slot = (hooks.slots[i] ??= {});
-      if (!slot.deps || deps.some((d, k) => !Object.is(d, slot.deps![k]))) {
-        slot.deps = deps;
-        hooks.pending.push(() => {
-          slot.cleanup?.();
-          slot.cleanup = effect() ?? undefined;
-        });
-      }
-    },
-  };
-});
-
-jest.mock('../Hooks/useIsForeground', () => ({ useIsForeground: () => true }));
-
-const { CacheManagerProvider } =
-  require('../Hooks/useProxyCacheProvider') as typeof import('../Hooks/useProxyCacheProvider');
 const { CacheManager, CACHE_INDEX_NOTICE_EVENT, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
 const { LFUPolicy } =
@@ -52,32 +13,6 @@ const CacheKeyPolicy =
 const mock = NativeProxyMock as any;
 const PORT = 50555;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-type Props = { rustPlayback?: boolean; cachePolicy?: any };
-
-/** One `<CacheManagerProvider>`, mounted: its effects have run. */
-function mount(props: Props) {
-  const slots: Slot[] = [];
-  const render = (next: Props) => {
-    hooks.slots = slots;
-    hooks.index = 0;
-    const element = CacheManagerProvider({ children: null, ...next }) as any;
-    const effects = hooks.pending.splice(0);
-    return {
-      manager: element.props.value.cacheManager as InstanceType<
-        typeof CacheManager
-      >,
-      commit: () => effects.forEach((run) => run()),
-    };
-  };
-  const first = render(props);
-  first.commit();
-  return {
-    manager: first.manager,
-    update: (next: Props) => render(next).commit(),
-    unmount: () => slots.forEach((slot) => slot.cleanup?.()),
-  };
-}
 
 /** A manager as the other tests build it: no provider. */
 async function startManager(
@@ -184,26 +119,6 @@ describe('who owns the cache folder', () => {
       expect(manager.memoryCache).toBeUndefined();
       expect(BlobUtilMock.__getFile(old)).toBe(savedByJavaScript);
       expect(wasRead(old)).toBe(false);
-    });
-
-    it('switches the owner at the start the provider makes', async () => {
-      const policy = new LFUPolicy(3);
-      const { manager, update, unmount } = mount({
-        rustPlayback: true,
-        cachePolicy: policy,
-      });
-      await flush();
-      expect(manager.memoryCache).toBeUndefined();
-      expect(mock.__rustIndex()).not.toBeNull();
-
-      update({ rustPlayback: false, cachePolicy: policy });
-      await flush();
-
-      // the index closed, the JavaScript registry is back, no second index
-      expect(mock.__rustIndex()).toBeNull();
-      expect(manager.memoryCache).toBeDefined();
-      expect(mock.rustIndexStart).toHaveBeenCalledTimes(1);
-      unmount();
     });
   });
 

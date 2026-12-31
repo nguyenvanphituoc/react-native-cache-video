@@ -10,7 +10,7 @@ export {
   sendCoreConfig,
   sendAppStateToCore,
 } from './session';
-export { cacheKeyOfFile } from './guards';
+export { cacheKeyOfFile, isPlainObject } from './guards';
 export {
   pollRustCore,
   cancelInRustCore,
@@ -34,6 +34,7 @@ export {
 } from './cacheIndex';
 export {
   coreError,
+  removedOption,
   MIGRATION_GUIDE,
   CORE_ERROR_EVENT,
   type CoreError,

@@ -97,20 +97,6 @@ describe('origin.headers', () => {
     expect(mock.rustOriginHeaders).not.toHaveBeenCalled();
   });
 
-  it('is refused with legacyJsProxy, which would not send it', async () => {
-    const manager = newManager();
-
-    const error = await rejection(
-      manager.configure({
-        legacyJsProxy: true,
-        origin: { headers: RULES },
-      } as any)
-    );
-
-    expect(error.code).toBe('CONFIG_INVALID');
-    expect(error.field).toBe('origin');
-  });
-
   it("shows the core's refusal with its field", async () => {
     const manager = newManager();
     mock.rustOriginHeaders.mockImplementationOnce(() =>

@@ -64,7 +64,7 @@ const mock = NativeProxyMock as any;
 const PORT = 50555;
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-type Props = { rustPlayback?: boolean; cachePolicy?: any };
+type Props = { config?: { cache: { maxVideos: number } } };
 
 /** One `<CacheManagerProvider>`, mounted: its effects have run. */
 function mount(props: Props) {
@@ -85,7 +85,6 @@ function mount(props: Props) {
   first.commit();
   return {
     manager: first.manager,
-    update: (next: Props) => render(next).commit(),
     unmount: () => slots.forEach((slot) => slot.cleanup?.()),
   };
 }
@@ -196,8 +195,7 @@ describe('who owns the cache folder', () => {
 
     it('does not load the registry either when the provider starts it', async () => {
       const { manager, unmount } = mount({
-        rustPlayback: true,
-        cachePolicy: new LFUPolicy(4),
+        config: { cache: { maxVideos: 4 } },
       });
       await flush();
 
@@ -281,15 +279,6 @@ describe('who owns the cache folder', () => {
       expect(notices.events).toEqual([
         expect.objectContaining({ code: 'index-mode', detail: 'js-registry' }),
       ]);
-    });
-
-    it('with a policy that fails the guard: no registry and no index', async () => {
-      const { manager } = mount({ rustPlayback: true, cachePolicy: {} });
-      await flush();
-
-      expect(manager.memoryCache).toBeUndefined();
-      expect(mock.rustIndexStart).not.toHaveBeenCalled();
-      expect(mock.rustServe).toHaveBeenCalledTimes(1);
     });
   });
 });

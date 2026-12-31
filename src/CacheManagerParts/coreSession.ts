@@ -1,5 +1,5 @@
 import { DeviceEventEmitter } from 'react-native';
-import type { CoreConfig, MemoryCacheDelegate } from '../types/type';
+import type { CoreConfig } from '../types/type';
 import {
   MAX_START_RETRIES,
   SERVER_START_FAILED_EVENT,
@@ -17,6 +17,7 @@ import {
   parseCoreConfig,
   prefetchInCore,
   probeRustCore,
+  removedOption,
   removeKeyInCore,
   sendAppStateToCore,
   sendCoreConfig,
@@ -27,10 +28,8 @@ import {
   type CoreExplainedKey,
   type CoreLogInput,
   type CoreStatus,
-  type ParsedCoreConfig,
   type RustCorePoll,
 } from '../Libs/rustCore';
-import { setMemoryCacheDelegate } from './indexOwner';
 import { setServerState, type ManagerState } from './state';
 
 // - MARK: The core as the engine
@@ -76,75 +75,17 @@ export async function startCoreSession(s: ManagerState): Promise<void> {
   await sendCoreConfig(config, { serving: true, indexing: true });
 }
 
-function warnLegacy(parsed: ParsedCoreConfig) {
-  const message =
-    'react-native-cache-video: legacyJsProxy is deprecated; the JavaScript proxy is removed in a later version. See docs/migration-rust-core.md.';
-  console.warn(message);
-  // the core's log is not running: the warning goes to onLog directly
-  try {
-    parsed.logging.onLog?.({
-      ts: Date.now(),
-      level: 'warn',
-      event: 'legacy_js_proxy_deprecated',
-      module: 'js',
-      message,
-    });
-  } catch (_error) {
-    // a handler's fault never stops the library
-  }
-}
-
-/** What the app handed to `configure`, checked, with the engine it picks. */
+/** What the app handed to `configure`, checked; the Rust core is the engine. */
 export async function configure(
   s: ManagerState,
   config: CoreConfig
 ): Promise<void> {
   // Nothing is kept until every check has passed.
   const parsed = parseCoreConfig(config);
-  const engine = parsed.legacyJsProxy ? 'legacy' : 'core';
-  const status = s.serverState.status;
-  if (
-    s.engine !== undefined &&
-    s.engine !== engine &&
-    (status === 'starting' || status === 'ready')
-  ) {
-    throw coreError(
-      'ENGINE_CONFLICT',
-      `configure: the ${s.engine} engine is running; stop it before choosing the ${engine} engine`,
-      { field: 'legacyJsProxy' }
-    );
-  }
   // from here, before the core is probed, the public calls are the core's
-  s.coreExpected = engine === 'core';
-  if (engine === 'legacy') {
-    s.engine = 'legacy';
-    s.configFailure = undefined;
-    s.coreConfig = undefined;
-    s.rustPlayback = false;
-    warnLegacy(parsed);
-    const { delegate, urlKeyExtractor } = parsed.legacyOptions;
-    if (
-      typeof delegate === 'object' &&
-      delegate !== null &&
-      typeof (delegate as MemoryCacheDelegate<any>).didEvictHandler ===
-        'function'
-    ) {
-      setMemoryCacheDelegate(s, delegate as MemoryCacheDelegate<any>);
-    }
-    if (typeof urlKeyExtractor === 'function') {
-      CacheKeyPolicy.setDefaultCacheKeyPolicy({
-        ...CacheKeyPolicy.getDefaultCacheKeyPolicy(),
-        urlKeyExtractor: urlKeyExtractor as (url: string) => string,
-      });
-    }
-    return;
-  }
+  s.coreExpected = true;
   if (CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor) {
-    throw coreError(
-      'OPTION_REMOVED',
-      'urlKeyExtractor was removed: the Rust core cannot run it. See docs/migration-rust-core.md for the replacement, or set legacyJsProxy: true (deprecated) to keep the JavaScript proxy.',
-      { field: 'urlKeyExtractor', migration: 'docs/migration-rust-core.md' }
-    );
+    throw removedOption('urlKeyExtractor', 'urlKeyExtractor');
   }
   try {
     await probeRustCore();

@@ -85,9 +85,9 @@ export interface ManagerState {
   indexRunning: boolean;
   indexKind?: RustIndexPolicy;
   modeSequence: number;
-  // Which engine the last configure chose; undefined when none was made, and the
+  // 'core' once a configure passed its checks; undefined when none did, and the
   // older `rustPlayback` option decides as before.
-  engine?: 'core' | 'legacy';
+  engine?: 'core';
   // A configuration for the core is on its way: a child of the provider calls
   // before `configure` has set the engine.
   coreExpected: boolean;
@@ -106,6 +106,8 @@ export interface ManagerState {
   appStatePushing: boolean;
   // Why the last configure could not load the core: a start fails with it.
   configFailure?: CoreError;
+  // PROVIDER_MISSING was said: the default manager says it once.
+  providerMissingWarned?: boolean;
 }
 
 export type ManagerParts = Pick<

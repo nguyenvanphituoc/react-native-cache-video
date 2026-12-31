@@ -141,7 +141,6 @@ export type CoreErrorCode =
   | 'CORE_INIT_FAILED'
   | 'OPTION_REMOVED'
   | 'CONFIG_INVALID'
-  | 'ENGINE_CONFLICT'
   | 'NOT_CONFIGURED'
   | 'INVALID_ARGUMENT'
   | 'CORE_REFUSED';
@@ -194,8 +193,6 @@ export interface CoreLogEvent {
 export type CoreLogLevel = 'off' | 'error' | 'warn' | 'info' | 'debug';
 
 export interface CoreConfig {
-  /** Deprecated: serve with the JavaScript proxy. Removed in a later version. */
-  legacyJsProxy?: boolean;
   cache?: {
     /** bytes, a whole number from 1; not together with `maxVideos` */
     maxBytes?: number;
@@ -259,11 +256,6 @@ export interface CoreConfig {
     /** Empty the cache when the core starts. Default false. */
     onStart?: boolean;
   };
-  // Removed: refused with OPTION_REMOVED unless `legacyJsProxy` is true.
-  delegate?: unknown;
-  urlKeyExtractor?: unknown;
-  onAccess?: unknown;
-  onEvict?: unknown;
 }
 
 //

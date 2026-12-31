@@ -68,19 +68,12 @@ const { CacheManagerProvider } =
 const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
 
-const { LFUPolicy } = require('../index') as typeof import('../index');
-
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-
-// The core is the provider's default engine (REQ-16.6); these tests are about
-// the JavaScript proxy's server, so they ask for it with `legacyJsProxy`.
-const LEGACY = { legacyJsProxy: true };
 
 const render = (props: Record<string, unknown> = {}) => {
   hooks.index = 0;
   const element = CacheManagerProvider({
     children: null,
-    config: LEGACY,
     ...props,
   }) as any;
   const effects = hooks.pending.splice(0);
@@ -95,22 +88,22 @@ describe('CacheManagerProvider re-render', () => {
     hooks.slots = [];
     hooks.index = 0;
     hooks.pending = [];
+    (NativeProxyMock as any).__enableRustIndex();
   });
 
   it('keeps the same manager and does not stop the running server', async () => {
-    const stop = NativeProxyMock.stop as jest.Mock;
-    const start = NativeProxyMock.start as jest.Mock;
+    const stop = NativeProxyMock.rustStop as jest.Mock;
+    const start = NativeProxyMock.rustServe as jest.Mock;
 
-    // Given the provider has rendered once and its server has started (a cache
-    // policy is passed, as both example apps do)
-    const policy = new LFUPolicy(5);
-    const first = render({ cachePolicy: policy });
+    // Given the provider has rendered once and its server has started (a config
+    // written inline, as an app writes it)
+    const first = render({ config: { cache: { maxVideos: 5 } } });
     await flush();
     expect(start).toHaveBeenCalledTimes(1);
     const stopsAfterStart = stop.mock.calls.length;
 
-    // When the provider re-renders with the same props
-    const second = render({ cachePolicy: policy });
+    // When the provider re-renders with the same data
+    const second = render({ config: { cache: { maxVideos: 5 } } });
     await flush();
 
     // Then the context still carries the same manager…
@@ -120,10 +113,10 @@ describe('CacheManagerProvider re-render', () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 
-  it('mounts without a cachePolicy (the prop is optional) and starts the server', async () => {
-    const start = NativeProxyMock.start as jest.Mock;
+  it('mounts without a config (the prop is optional) and starts the server', async () => {
+    const start = NativeProxyMock.rustServe as jest.Mock;
 
-    // Given no cachePolicy, When the provider renders and its effects run
+    // Given no config, When the provider renders and its effects run
     expect(() => render()).not.toThrow();
     await flush();
 

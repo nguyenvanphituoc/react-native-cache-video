@@ -216,10 +216,9 @@ describe('REQ-21: typed calls', () => {
     }
   );
 
-  it('21.4 after configure with the legacy engine they are rejected too', async () => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  it('21.4 after a refused configure they are rejected too', async () => {
     const manager = newManager();
-    await manager.configure({ legacyJsProxy: true });
+    await rejection(manager.configure({ legacyJsProxy: true } as any));
 
     expect((await rejection(manager.dump())).code).toBe('NOT_CONFIGURED');
   });

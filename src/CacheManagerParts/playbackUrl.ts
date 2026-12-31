@@ -24,6 +24,15 @@ function fallbackToOrigin(forUrl: string, reason: FallbackReason): string {
 const isWebUrl = (url: unknown): boolean =>
   typeof url === 'string' && /^https?:\/\//i.test(url);
 
+// No <CacheManagerProvider> above the caller. Said once: every such caller
+// shares the one default manager.
+export function warnProviderMissing(s: ManagerState): void {
+  if (!s.providerMissingWarned) {
+    s.providerMissingWarned = true;
+    console.warn(FALLBACK_WARNINGS.PROVIDER_MISSING);
+  }
+}
+
 /**
  * UC-ResolvePlaybackUrl (issue #8): ALWAYS returns a playable string — the
  * cache-proxied URL when the server is ready and the URL is a proxyable HLS
@@ -39,7 +48,8 @@ export function playbackUrlFor(
   // 1. N8 guard: reached through the module-default context — no
   //    <CacheManagerProvider> is mounted above the caller.
   if (isDefaultContext) {
-    return fallbackToOrigin(forUrl, 'PROVIDER_MISSING');
+    warnProviderMissing(s);
+    return forUrl;
   }
   // 2. Only http(s) URLs can be proxied (non-string input degrades to the
   //    same defined fallback — TS-REQ-url-missing, no crash).
@@ -136,7 +146,8 @@ export async function playableUrl(
   url: string
 ): Promise<string> {
   if (cache.isDefaultContext) {
-    return fallbackToOrigin(url, 'PROVIDER_MISSING');
+    warnProviderMissing(s);
+    return url;
   }
   let hls: boolean;
   try {

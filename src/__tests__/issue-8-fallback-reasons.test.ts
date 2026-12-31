@@ -175,8 +175,11 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('TS-INV-02: triggering each of the 6 fallback causes → 6 warnings, pairwise distinct, each naming its cause', async () => {
-    // 1. PROVIDER_MISSING — default context
-    defaultContextManager().reverseProxyURL(HLS_URL);
+    // 1. PROVIDER_MISSING — a marked manager of its own: the default context's
+    //    one says it once, and an earlier test made it say so
+    const unprovided = new CacheManager('issue-8-unprovided', false);
+    unprovided.isDefaultContext = true;
+    unprovided.reverseProxyURL(HLS_URL);
     // 2. SERVER_NOT_STARTED — provider manager, server idle
     manager.reverseProxyURL(HLS_URL);
     // 3. INVALID_URL — non-http scheme

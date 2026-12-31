@@ -69,11 +69,9 @@ export { isAbsoluteHttpUrl } from './CacheManagerParts/requestHandlers';
 export class CacheManager
   implements PreCacheDelegate, MemoryCacheDelegate<any>
 {
-  private readonly _state: State.ManagerState;
-  // N8 provider-missing guard (issue #8, round-ledger D5): true ONLY on the
-  // module-default context instance in useProxyCacheProvider — a non-breaking
-  // marker (the default manager keeps working for consumers that rely on it),
-  // so reverseProxyURL can name PROVIDER_MISSING as the fallback cause.
+  protected readonly _state: State.ManagerState;
+  // True ONLY on the module-default context instance in useProxyCacheProvider:
+  // no provider is above the caller, so playback gets the origin address.
   isDefaultContext = false;
 
   constructor(
@@ -307,7 +305,7 @@ export class CacheManager
   }
 
   // - MARK: The core as the engine
-  /** What the app handed to `configure`, checked, with the engine it picks. */
+  /** What the app handed to `configure`, checked; the Rust core runs it. */
   async configure(config: CoreConfig): Promise<void> {
     return Core.configure(this._state, config);
   }

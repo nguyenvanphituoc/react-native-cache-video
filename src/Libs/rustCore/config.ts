@@ -5,7 +5,7 @@ import type {
   CoreOriginHeaderRule,
 } from '../../types/type';
 import { isPlainObject, LOG_LEVELS } from './guards';
-import { coreError, MIGRATION_GUIDE } from './errors';
+import { coreError, removedOption } from './errors';
 import {
   booleanOf,
   functionOf,
@@ -21,14 +21,6 @@ import type { RustIndexPolicy } from './cacheIndex';
 
 // - MARK: The one configuration
 export interface ParsedCoreConfig {
-  legacyJsProxy: boolean;
-  /** Kept for the JavaScript proxy only; set only with `legacyJsProxy`. */
-  legacyOptions: {
-    delegate?: unknown;
-    urlKeyExtractor?: unknown;
-    onAccess?: unknown;
-    onEvict?: unknown;
-  };
   cache: {
     maxBytes?: number;
     maxVideos?: number;
@@ -67,9 +59,14 @@ export const CORE_DEFAULTS = {
   evictionTimeoutMs: 2000,
 };
 
-const REMOVED_OPTIONS = ['delegate', 'urlKeyExtractor', 'onAccess', 'onEvict'];
-const TOP_LEVEL = [
+const REMOVED_OPTIONS = [
   'legacyJsProxy',
+  'delegate',
+  'urlKeyExtractor',
+  'onAccess',
+  'onEvict',
+];
+const TOP_LEVEL = [
   'cache',
   'prefetch',
   'keyRules',
@@ -96,24 +93,11 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
       });
     }
   });
-  const legacyJsProxy =
-    config.legacyJsProxy === undefined
-      ? false
-      : booleanOf(config.legacyJsProxy, 'legacyJsProxy');
-  const legacyOptions: ParsedCoreConfig['legacyOptions'] = {};
+  // `false` and `null` are values too: only `undefined` is absent.
   REMOVED_OPTIONS.forEach((name) => {
-    const value = config[name];
-    if (value === undefined) {
-      return;
+    if (config[name] !== undefined) {
+      throw removedOption(name, `config.${name}`);
     }
-    if (!legacyJsProxy) {
-      throw coreError(
-        'OPTION_REMOVED',
-        `config.${name} was removed: the Rust core cannot run it. See ${MIGRATION_GUIDE} for the replacement, or set legacyJsProxy: true (deprecated) to keep the JavaScript proxy.`,
-        { field: name, migration: MIGRATION_GUIDE }
-      );
-    }
-    (legacyOptions as Record<string, unknown>)[name] = value;
   });
 
   const cacheIn = sectionOf(config, 'cache', [
@@ -201,9 +185,6 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
     'headers',
     'allowPrivateHosts',
   ]);
-  if (legacyJsProxy && config.origin !== undefined) {
-    throw invalid('origin', 'absent with legacyJsProxy', config.origin);
-  }
   const originHeaders =
     originIn.headers === undefined ? [] : parseOriginHeaders(originIn.headers);
   const allowPrivateHosts =
@@ -248,8 +229,6 @@ export function parseCoreConfig(config: unknown): ParsedCoreConfig {
       : booleanOf(clearIn.onStart, 'clear.onStart');
 
   return {
-    legacyJsProxy,
-    legacyOptions,
     cache,
     prefetch,
     keyRules,

@@ -115,9 +115,9 @@ describe('REQ-26: an MP4 address is routed through the core', () => {
     expect(warn).toHaveBeenCalledWith(FALLBACK_WARNINGS.APP_BACKGROUNDED);
   });
 
-  it('26.5 with legacyJsProxy true an MP4 address is refused as before', async () => {
+  it('26.5 on the JavaScript proxy an MP4 address is refused as before', async () => {
+    // never configured: the manager serves with the JavaScript proxy
     const manager = newManager();
-    await manager.configure({ legacyJsProxy: true });
     await manager.enableBridgeServer(PORT);
     warn.mockClear();
 
