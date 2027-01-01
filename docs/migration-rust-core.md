@@ -100,6 +100,7 @@ What an app could notice:
 - An `http://` origin is refused (502) unless App Transport Security (iOS) or the network security config
   (Android) allows it. The 0.8.1 server asked origins with the platform's client too.
 - The `User-Agent` is the platform's, unless the player or `origin.headers` gives one.
+- An OkHttp interceptor of the app that adds credentials adds them to video requests too, on every host.
 - A name that resolves to a private address among public ones is refused.
 
 ## Behaviour that changed

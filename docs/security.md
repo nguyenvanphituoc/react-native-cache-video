@@ -56,3 +56,7 @@ network security config apply, and a server's certificate is judged by the syste
 `https` origins: cleartext to a remote origin is refused unless your app allows it. The [Expo config plugin](../README.md#use-with-expo)
 allows cleartext traffic to loopback only. In a React Native CLI app, if a Release build blocks
 requests to `127.0.0.1`, allow cleartext for `127.0.0.1` and `localhost` only, not for all traffic.
+
+Your OkHttp interceptors run on the library's requests too. One that adds a token or a cookie to every request
+adds it to CDN hosts as well, also after a redirect, and `origin.headers` cannot take it back: make such an
+interceptor check the host.

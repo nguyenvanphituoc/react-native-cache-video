@@ -16,6 +16,7 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **A body with no `Content-Length` and no mark of its end can be cut without anyone knowing** (on iOS this
   includes chunked HTTP/1.1). The player gets what came. Nothing of it is kept, and a byte range of an `.mp4`
   that is still downloading is then asked of the origin.
+- **iOS: a body that says it is gzip and is not fails.** `NSURLSession` unpacks it before the library sees it.
 - **iOS: the private-origin check is of the name, not of the connection.** The core looks the name up before a
   request and `NSURLSession` looks it up again, so a name that answers differently the second time (DNS
   rebinding) is not caught. Behind a proxy, on both platforms, the proxy's look-up decides.
