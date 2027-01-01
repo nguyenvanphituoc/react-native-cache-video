@@ -12,9 +12,19 @@ import {
   pushAppState,
   startCoreSession,
 } from './coreSession';
+import { resendConfig, joinConfig } from './configShare';
 import { startIndex } from './indexOwner';
 import { prefetchOnServerStart } from './preCacheDelegate';
+import { publishServerState } from './readiness';
 import { unwatchRustCore, watchRustCore } from './rustSync';
+import {
+  addServing,
+  claimStart,
+  removeServing,
+  othersStarted,
+  serverOwner,
+  startUnderWay,
+} from './serverShare';
 import { cacheFolder, setServerState, type ManagerState } from './state';
 
 export function stopServer() {
@@ -52,7 +62,14 @@ export async function enableBridgeServer(
 ): Promise<void> {
   const cycle = ++s.enableCycle;
   s.stoppedByBackground = false;
-  setServerState(s, { status: 'starting', port: null });
+  s.released = false;
+  removeServing(s);
+  // another manager's server is the app's: its state stays the one told
+  if (serverOwner()) {
+    s.serverState = { status: 'starting', port: null };
+  } else {
+    setServerState(s, { status: 'starting', port: null });
+  }
   if (!s.coreConfig) {
     const failure = await configurationFailure(s);
     if (cycle !== s.enableCycle) {
@@ -62,6 +79,42 @@ export async function enableBridgeServer(
       throw failCore(s, failure);
     }
   }
+  // not for nothing: a lone manager starts without a turn of the loop
+  if (startUnderWay(s)) {
+    await othersStarted(s);
+    if (cycle !== s.enableCycle) {
+      return;
+    }
+  }
+  const owner = serverOwner();
+  if (owner) {
+    joinServer(s, owner);
+    return;
+  }
+  const started = claimStart(s);
+  try {
+    await startServer(s, port, cycle);
+  } finally {
+    started();
+  }
+}
+
+// The app has one native server: a further manager uses the one that runs.
+function joinServer(s: ManagerState, owner: ManagerState) {
+  joinConfig(s, owner);
+  s.proxySecret = owner.proxySecret;
+  s.indexRunning = owner.indexRunning;
+  s.appStateSent = owner.appStateSent;
+  addServing(s);
+  resendConfig(s)
+    .catch(() => {})
+    .then(() => prefetchOnServerStart(s));
+  s.serverState = { ...owner.serverState };
+  publishServerState(s.serverState);
+  pushAppState(s).catch(() => {});
+}
+
+async function startServer(s: ManagerState, port: number, cycle: number) {
   const indexed = await startIndex(s, cycle);
   if (indexed === undefined) {
     return;
@@ -130,6 +183,7 @@ export async function enableBridgeServer(
   prefetchOnServerStart(s);
   // before 'ready': its listeners ask for the address at once
   s.proxySecret = started.secret;
+  addServing(s);
   setServerState(s, { status: 'ready', port: started.port });
   watchRustCore(s, cycle);
   // a change made before the core ran, and the state the new serve has
@@ -145,9 +199,27 @@ export function disableBridgeServer(s: ManagerState, cause?: 'backgrounded') {
   // invalidate any in-flight start: its late result must be ignored (RH4)
   s.enableCycle++;
   s.stoppedByBackground = cause === 'backgrounded';
-  setServerState(s, { status: 'idle', port: null });
-  stopServer();
+  s.released = !s.stoppedByBackground;
+  const owned = serverOwner() === s;
+  removeServing(s);
   unwatchRustCore(s);
+  const next = serverOwner();
+  if (next) {
+    // others use the server and the index: they stay, and one of them polls
+    s.serverState = { status: 'idle', port: null };
+    s.indexRunning = false;
+    if (owned) {
+      watchRustCore(next, next.enableCycle);
+    }
+    resendConfig(next).catch(() => {});
+    publishServerState(next.serverState);
+    return;
+  }
+  setServerState(s, { status: 'idle', port: null });
+  // not the server another manager is just starting
+  if (!startUnderWay(s)) {
+    stopServer();
+  }
   // The index writes itself once more. Until the next start the folder has
   // no owner that can be asked: a call that needs it says so.
   if (s.indexRunning) {

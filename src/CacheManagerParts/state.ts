@@ -6,6 +6,7 @@ import {
   type CorePrefetch,
   type ParsedCoreConfig,
 } from '../Libs/rustCore';
+import type { CoreConfig } from '../types/type';
 import { HLS_CACHING_RESTART } from '../Utils/constants';
 import { publishServerState, type ServerState } from './readiness';
 
@@ -25,6 +26,8 @@ export interface ManagerState {
   // !isForeground branch) — lets reverseProxyURL name APP_BACKGROUNDED
   // instead of the generic not-started cause (UC-ResolvePlaybackUrl step 3).
   stoppedByBackground: boolean;
+  // The owner stopped the server for good: nothing waits for it.
+  released?: boolean;
   // What the proxy address must carry for the server that is ready: the Rust
   // core's secret of this start.
   proxySecret?: string;
@@ -35,13 +38,20 @@ export interface ManagerState {
   rustClearedAt: number;
   // The index is open: from its start until the server is disabled.
   indexRunning: boolean;
+  /** What the running index counts by: its limit is only set in that unit. */
+  indexPolicy?: number;
   modeSequence: number;
   /** The window and the pre-cache addresses, for the core. */
   corePrefetch: CorePrefetch;
   // What the last accepted configure gave; undefined while none was.
   coreConfig?: ParsedCoreConfig;
+  // What gave `coreConfig`, as it was written: a `configure` merges over it.
+  rawConfig?: CoreConfig;
+  // It named options itself, and did not only take another manager's.
+  ownConfig?: boolean;
   // The configure that has not settled yet: a start waits for it.
   configuring?: Promise<void>;
+  configuresPending: number;
   // Eviction requests the policy was already given, and the lost-events total
   // already told to onLog.
   handledRequests: number[];
@@ -71,6 +81,7 @@ export function createState(): ManagerState {
     logLost: 0,
     appInBackground: false,
     appStatePushing: false,
+    configuresPending: 0,
     corePrefetch: newCorePrefetch(),
   };
 }

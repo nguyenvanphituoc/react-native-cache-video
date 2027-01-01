@@ -40,7 +40,7 @@ const mock = NativeProxyMock as any;
 const rustServe = mock.rustServe as jest.Mock;
 const serve = rustServe.getMockImplementation()!;
 const HLS = 'https://cdn.example.com/v/index.m3u8';
-const UNSUPPORTED = 'https://cdn.example.com/v/movie.webm';
+const UNSUPPORTED = 'https://cdn.example.com/v/movie.mkv';
 const LOOPBACK = expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/.*m3u8/);
 
 const after = (ms: number) => jest.advanceTimersByTimeAsync(ms);

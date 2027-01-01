@@ -34,6 +34,7 @@ export {
   coreIndexPlan,
   type ParsedCoreConfig,
 } from './config';
+export { mergeCoreConfig } from './configMerge';
 export { logWanted, answerEviction, type CoreLogInput } from './eviction';
 export { lookupInCore, removeUrlInCore, type CoreLookup } from './lookup';
 export {
@@ -42,6 +43,7 @@ export {
   nearestFirst,
   sendWindow,
   sendAdds,
+  prefetchIdle,
   type CorePrefetch,
 } from './prefetchWindow';
 export {

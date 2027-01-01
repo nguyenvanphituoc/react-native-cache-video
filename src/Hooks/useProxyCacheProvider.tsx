@@ -1,4 +1,5 @@
-import React, { createContext, useEffect, useState } from 'react';
+import * as React from 'react';
+import { createContext, useEffect, useState } from 'react';
 
 import { CacheManager } from '../ProxyCacheManager';
 import { warnProviderMissing } from '../CacheManagerParts/playbackUrl';
@@ -19,6 +20,12 @@ import { portGenerate } from '../Utils/util';
 // marked, so that it plays the origin, and removal, pre-cache and prefetch do
 // nothing; the first such call of any kind warns PROVIDER_MISSING.
 class UnprovidedCacheManager extends CacheManager {
+  constructor() {
+    super();
+    // no provider starts it: nothing waits for its server
+    this._state.released = true;
+  }
+
   override async clearCache() {
     warnProviderMissing(this._state);
   }
@@ -190,14 +197,18 @@ export const CacheManagerProvider = (props: {
   const [configured] = useState(() => ({
     done: undefined as Promise<boolean> | undefined,
     start: undefined as (() => void) | undefined,
+    // a `config` was given: one taken away is the defaults again
+    given: false,
   }));
   //
   const isForeground = useIsForeground();
 
   useEffect(() => {
+    // A refused update leaves the configuration in force, and its server.
+    const inForce = configured.done ?? Promise.resolve(false);
     if (removed) {
       // refused: nothing starts
-      configured.done = Promise.resolve(false);
+      configured.done = inForce;
       reportRefusal(
         removedOption(
           removed,
@@ -207,14 +218,15 @@ export const CacheManagerProvider = (props: {
       );
       return;
     }
-    configured.done = cacheManager.configure(config).then(
+    configured.given ||= givenConfig !== undefined;
+    configured.done = cacheManager.configure(config, configured.given).then(
       () => {
         configured.start?.();
         return true;
       },
       (error) => {
         reportRefusal(error, onConfigError);
-        return false;
+        return inForce;
       }
     );
     // The handler is read when the configuration changes, not before.

@@ -18,5 +18,5 @@ export {
   type CoreStatus,
 } from './Libs/rustCore';
 export * from './Hooks';
-export * from './types/type.d';
+export * from './types/type';
 export * from './Utils';

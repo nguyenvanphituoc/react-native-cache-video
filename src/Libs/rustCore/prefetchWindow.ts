@@ -1,7 +1,7 @@
 // What the app wants prefetched, and what the running core was told of it. The
 // prefetch lives in the caching server, so a new server knows nothing: the
-// window is kept here and sent again, and an address given while no server
-// runs waits here.
+// window is kept here and sent again, and so is every pre-cache address the core
+// may not be done with.
 import { CacheVideoHttpProxy } from '../nativeProxy';
 import { nativeAnswer, refusal } from './native';
 
@@ -12,13 +12,16 @@ export interface CorePrefetch {
   segmentCount?: number;
   /** What the running server was last told; undefined: tell it again. */
   sent?: string;
-  /** Pre-cache addresses given while no server ran. */
-  waiting: Set<string>;
+  /** Pre-cache addresses not known to be done, each with the number of the
+   * call that gave it last. */
+  added: Map<string, number>;
+  calls: number;
 }
 
 export const newCorePrefetch = (): CorePrefetch => ({
   window: [],
-  waiting: new Set(),
+  added: new Map(),
+  calls: 0,
 });
 
 export const isWebAddress = (value: unknown): value is string =>
@@ -82,6 +85,19 @@ export async function sendWindow(prefetch: CorePrefetch): Promise<void> {
   } catch (error) {
     prefetch.sent = undefined;
     throw error;
+  }
+}
+
+/** Whether nothing waits and nothing downloads; `false` when the core cannot
+ * say. Never rejects. */
+export async function prefetchIdle(): Promise<boolean> {
+  try {
+    const answer = await nativeAnswer(() =>
+      CacheVideoHttpProxy.rustPrefetchStatus()
+    );
+    return answer.code === 0 && answer.queued === 0 && answer.active === 0;
+  } catch (error) {
+    return false;
   }
 }
 

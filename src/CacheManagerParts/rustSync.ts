@@ -4,7 +4,10 @@ import {
   type RustCoreReport,
 } from '../Libs/rustCore';
 import { handleCorePoll } from './coreSession';
+import { forgetFiles } from './knownFiles';
 import { deliverNotice, emitCacheStatus } from './notices';
+import { settlePrefetch } from './preCacheDelegate';
+import { removeServing, servingManagers } from './serverShare';
 import { setServerState, type ManagerState } from './state';
 
 // How often the Rust core is asked what it did.
@@ -40,11 +43,16 @@ export async function syncRustCore(s: ManagerState): Promise<void> {
   poll.reports.forEach((report) => applyRustReport(s, report, sent));
   if (current) {
     await handleCorePoll(s, poll);
+    await Promise.all(servingManagers().map(settlePrefetch));
   }
   // the core stopped without being told to
   if (current && poll.port !== s.serverState.port) {
     unwatchRustCore(s);
-    setServerState(s, { status: 'failed', port: null });
+    // every manager it served
+    new Set([...servingManagers(), s]).forEach((manager) => {
+      removeServing(manager);
+      setServerState(manager, { status: 'failed', port: null });
+    });
   }
 }
 
@@ -55,6 +63,10 @@ function applyRustReport(
 ) {
   if (report.kind === 'notice') {
     deliverNotice(report);
+    return;
+  }
+  if (report.kind === 'evicted') {
+    forgetFiles([report.owner, ...report.files]);
     return;
   }
   if (report.kind === 'playlist' && s.rustClearedAt <= sent) {

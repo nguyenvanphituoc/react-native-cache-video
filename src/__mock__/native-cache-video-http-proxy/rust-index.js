@@ -186,6 +186,8 @@ const methods = {
         'RUST_CALL_FAILED'
       );
     }
+    // the files are gone from disk
+    s.rustCached.clear();
     const names = [];
     s.rustIndex.entries.forEach((entry) =>
       names.push(...rustIndexDelete(entry))

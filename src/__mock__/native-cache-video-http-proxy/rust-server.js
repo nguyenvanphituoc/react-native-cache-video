@@ -5,18 +5,18 @@ const s = require('./state');
 
 // As rust/src/controller/bridge/cache.rs and view/dto: the refusals of an
 // address, in the core's order, and the key and file of a video.
-function videoOf(address) {
+function videoOf(address, stoppedToo) {
   if (!/^https?:\/\//i.test(address)) {
     return { refusal: { code: -10, error: 'no-key' } };
   }
   const base = address.split(/[?#]/)[0];
-  const extension = /\.(m3u8|mp4|m4v|mov)$/i.exec(base)?.[1];
+  const extension = /\.(m3u8|mp4|m4v|mov|webm|avi|wmv)$/i.exec(base)?.[1];
   if (!extension) {
     return {
       refusal: { code: -12, error: 'unsupported', reason: 'not a video' },
     };
   }
-  if (!s.rustPort) {
+  if (!s.rustPort && !stoppedToo) {
     return { refusal: { code: -2, error: 'no-server' } };
   }
   let hash = 0;
@@ -57,7 +57,8 @@ const methods = {
     if (typeof address !== 'string') {
       return s.rustBadCall('rustLookup', [address]);
     }
-    const video = videoOf(address);
+    // a stopped server's files are still looked up
+    const video = videoOf(address, s.rustServed);
     if (video.refusal) {
       return s.rustAnswer(video.refusal);
     }
@@ -147,6 +148,9 @@ const methods = {
   __setRustCached(address, bytes = 1) {
     s.rustCached.set(address, bytes);
   },
+  __forgetRustCached(address) {
+    s.rustCached.delete(address);
+  },
   /** The core takes no prefetch from now on. */
   __setRustPrefetchRefused(refused = true) {
     s.rustPrefetchRefused = refused;
@@ -170,6 +174,7 @@ const methods = {
     result.then(
       (bound) => {
         s.rustPort = bound;
+        s.rustServed = true;
         s.rustCacheFolder = cacheFolder;
         s.rustWindow = null;
         s.rustAdded = [];

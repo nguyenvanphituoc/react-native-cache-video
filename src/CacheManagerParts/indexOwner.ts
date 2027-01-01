@@ -39,6 +39,7 @@ export async function startIndex(
     return undefined;
   }
   s.indexRunning = started.started;
+  s.indexPolicy = policy;
   if (!started.started) {
     s.coreIndexFailure = started.reason;
     return false;

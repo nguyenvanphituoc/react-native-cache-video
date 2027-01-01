@@ -32,7 +32,7 @@ const NAMED = [
   'docs/migration-rust-core.md',
 ];
 const CONFIGURATION = 'docs/configuration.md';
-const TYPES = 'src/types/type.d.ts';
+const TYPES = 'src/types/type.ts';
 const PIN = 'react-native-cache-video@0.8.1';
 const LAYERS = ['model', 'view', 'controller', 'ffi'].map(
   (layer) => `rust/src/${layer}`

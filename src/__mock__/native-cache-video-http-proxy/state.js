@@ -31,6 +31,7 @@ const s = {
   rustCoreMissing: false,
   // The caching server's port, and what it has to report.
   rustPort: 0,
+  rustServed: false,
   rustBusy: [],
   rustReports: [],
   rustCancelBehavior: { kind: 'resolve', value: [] },
@@ -76,6 +77,7 @@ function resetState() {
   s.pendingDownloads.clear();
   s.rustCoreMissing = false;
   s.rustPort = 0;
+  s.rustServed = false;
   s.rustCacheFolder = '';
   s.rustCached = new Map();
   s.rustWindow = null;

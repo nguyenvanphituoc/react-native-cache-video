@@ -70,8 +70,10 @@ describe('REQ-27: cache.protect', () => {
     await manager.configure({ cache: { protect: ['b', 'c'] } });
     expect(mock.__rustConfiguration().protected).toEqual(['b', 'c']);
 
-    // no list at all is an empty list: nothing stays protected
+    // a call that names no list keeps it; an empty one removes it
     await manager.configure({});
+    expect(mock.__rustConfiguration().protected).toEqual(['b', 'c']);
+    await manager.configure({ cache: { protect: [] } });
     expect(mock.__rustConfiguration().protected).toEqual([]);
     expect(mock.rustServe).toHaveBeenCalledTimes(1);
     manager.disableBridgeServer();

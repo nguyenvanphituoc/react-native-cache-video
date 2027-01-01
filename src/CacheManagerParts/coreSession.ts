@@ -9,17 +9,16 @@ import {
   clearInCore,
   CORE_ERROR_EVENT,
   coreError,
-  coreIndexPlan,
   dumpCore,
   explainKeyInCore,
   logWanted,
+  mergeCoreConfig,
   parseCoreConfig,
   prefetchInCore,
   probeRustCore,
   removeKeyInCore,
   sendAppStateToCore,
   sendCoreConfig,
-  setRustIndexLimit,
   statusOfCore,
   type CoreDumpEntry,
   type CoreError,
@@ -28,7 +27,14 @@ import {
   type CoreStatus,
   type RustCorePoll,
 } from '../Libs/rustCore';
-import { setServerState, type ManagerState } from './state';
+import { applyIndexLimit, baseOf } from './configShare';
+import { forgetFiles } from './knownFiles';
+import {
+  forgetPrefetchKey,
+  keepForRestart,
+  stopPrefetch,
+} from './preCacheDelegate';
+import { coreServes, setServerState, type ManagerState } from './state';
 
 // - MARK: The core as the engine
 /** The state and the event of a core that could not run; returns the error. */
@@ -68,28 +74,52 @@ export async function startCoreSession(s: ManagerState): Promise<void> {
   s.logLost = 0;
   s.appStateSent = undefined;
   if (config.clearOnStart) {
+    forgetFiles();
     await clearInCore();
   }
   await sendCoreConfig(config, { serving: true, indexing: true });
 }
 
-/** What the app handed to `configure`, checked and given to the core. */
-export function configure(s: ManagerState, config: CoreConfig): Promise<void> {
-  const applied = applyConfig(s, config);
+/**
+ * What the app handed to `configure`, checked and given to the core. It is
+ * merged over the configuration in force; with `replace` (the provider's
+ * `config` property) it is the whole of it.
+ */
+export function configure(
+  s: ManagerState,
+  config: CoreConfig,
+  replace?: boolean
+): Promise<void> {
+  const apply = () => applyConfig(s, config, replace);
+  // one at a time: each merges over what the one before left
+  const applied =
+    s.configuresPending > 0 ? s.configuring!.then(apply) : apply();
+  s.configuresPending++;
   // kept without its rejection: the caller of `configure` has that
-  s.configuring = applied.catch(() => {});
+  s.configuring = applied
+    .catch(() => {})
+    .then(() => {
+      s.configuresPending--;
+    });
   return applied;
 }
 
-async function applyConfig(s: ManagerState, config: CoreConfig): Promise<void> {
+async function applyConfig(
+  s: ManagerState,
+  config: CoreConfig,
+  replace?: boolean
+): Promise<void> {
   // Nothing is kept until every check has passed.
-  const parsed = parseCoreConfig(config);
+  let parsed = parseCoreConfig(config);
+  const raw = mergeCoreConfig(baseOf(s, replace), config);
+  parsed = parseCoreConfig(raw);
   try {
     await probeRustCore();
   } catch (error) {
     const failure = error as CoreError;
     // a start now fails with this error
     s.coreConfig = undefined;
+    s.rawConfig = undefined;
     s.configFailure = failure;
     DeviceEventEmitter.emit(CORE_ERROR_EVENT, {
       code: failure.code,
@@ -100,18 +130,22 @@ async function applyConfig(s: ManagerState, config: CoreConfig): Promise<void> {
   const serving = s.serverState.status === 'ready';
   // The core refuses a value the guards allowed: thrown with its field, and
   // the configuration in force stays the last good one.
-  await sendCoreConfig(parsed, {
-    serving,
-    indexing: serving && s.indexRunning,
-  });
-  const before = s.coreConfig && coreIndexPlan(s.coreConfig.cache);
+  const scope = { serving, indexing: serving && s.indexRunning };
+  try {
+    await sendCoreConfig(parsed, scope);
+  } catch (error) {
+    // the core took what came before the refused value
+    if (s.coreConfig) {
+      await sendCoreConfig(s.coreConfig, scope).catch(() => {});
+    }
+    throw error;
+  }
   s.configFailure = undefined;
   s.coreConfig = parsed;
-  if (serving && s.indexRunning && before) {
-    const plan = coreIndexPlan(parsed.cache);
-    if (plan.policy !== 0 && plan.policy === before.policy) {
-      await setRustIndexLimit(plan.capacity);
-    }
+  s.rawConfig = raw;
+  s.ownConfig ||= replace || Object.keys(config).length > 0;
+  if (serving && s.indexRunning) {
+    await applyIndexLimit(s, parsed);
   }
 }
 
@@ -262,12 +296,19 @@ export async function coreStatus(s: ManagerState): Promise<CoreStatus> {
 /** Deletes the video with `key`, as `dump` lists it: `false` when unknown. */
 export async function remove(s: ManagerState, key: string): Promise<boolean> {
   requireCore(s);
+  if (coreServes(s)) {
+    await forgetPrefetchKey(s, key);
+    forgetFiles([key]);
+  }
   return removeKeyInCore(key);
 }
 
 /** Deletes every cached video; resolves with the number of files. */
 export async function clear(s: ManagerState): Promise<number> {
   requireCore(s);
+  // before the files go: nothing still downloading brings one back
+  stopPrefetch(s);
+  forgetFiles();
   return clearInCore();
 }
 
@@ -276,5 +317,7 @@ export async function prefetch(s: ManagerState, urls: string[]) {
   requireCore(s);
   // the window the core holds is this one now, not the hooks' one
   s.corePrefetch.sent = undefined;
-  return prefetchInCore(urls);
+  const accepted = await prefetchInCore(urls);
+  keepForRestart(s, urls.slice(0, accepted));
+  return accepted;
 }

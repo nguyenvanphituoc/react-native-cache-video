@@ -121,9 +121,12 @@ export class CacheManager {
   }
 
   // - MARK: The core as the engine
-  /** What the app handed to `configure`, checked; the Rust core runs it. */
-  async configure(config: CoreConfig): Promise<void> {
-    return Core.configure(this._state, config);
+  /** What the app handed to `configure`, checked; the Rust core runs it. It is
+   * merged over the configuration in force, option by option within each
+   * section; `replace`, as the provider's `config` property does, makes it the
+   * whole configuration. */
+  async configure(config: CoreConfig, replace?: boolean): Promise<void> {
+    return Core.configure(this._state, config, replace);
   }
 
   /** The app went to the background or came back: the core is told. */

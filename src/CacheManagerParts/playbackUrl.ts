@@ -1,18 +1,19 @@
 import { lookupInCore } from '../Libs/rustCore';
 import { FALLBACK_WARNINGS, type FallbackReason } from '../Utils/constants';
 import { isHLSUrl, reverseProxyURL } from '../Utils/util';
-import { subscribeServerState } from './readiness';
+import { knownFile, rememberFile } from './knownFiles';
+import { serverExpected, serverSettled } from './serverWait';
 import { coreMissing, coreServes, type ManagerState } from './state';
 
 // How long the video hook waits for the server before it plays the origin.
 export const SERVER_WAIT_MS = 2000;
 
-// A plain video the Rust core serves from its own path: `.mp4`, `.m4v` or
-// `.mov`, whatever the case, judged on the text before the query and the
+// A plain video the Rust core serves from its own path: `.mp4`, `.m4v`, `.mov`,
+// `.webm`, `.avi` or `.wmv`, whatever the case, judged on the text before the query and the
 // fragment. The string is tested, not `URL.pathname`: bare React Native's URL
 // appends a slash to an address with no query, so `/v.mp4` becomes `/v.mp4/`.
 const isCorePlainVideoUrl = (url: string): boolean =>
-  /\.(mp4|m4v|mov)$/i.test(url.replace(/[?#].*$/, ''));
+  /\.(mp4|m4v|mov|webm|avi|wmv)$/i.test(url.replace(/[?#].*$/, ''));
 
 // Every fallback is observable (ConsoleSurface RULE-07): exactly one
 // reasoned warning per fallback event, then the original url unchanged —
@@ -39,7 +40,8 @@ export const warnCoreMissing = () =>
 
 /**
  * The cached file of `url`, for a player. Only the core knows what it holds:
- * anything it cannot say is a miss, and the caller plays the origin.
+ * a starting server is waited for, and a stopped one's files are still looked
+ * up. Anything else is a miss: the caller plays the origin.
  */
 export async function getCachedFileAsync(
   s: ManagerState,
@@ -53,13 +55,16 @@ export async function getCachedFileAsync(
     warnCoreMissing();
     return undefined;
   }
-  if (!coreServes(s)) {
-    return undefined;
+  if (!coreServes(s) && !s.stoppedByBackground && serverExpected(s)) {
+    await serverSettled(s, SERVER_WAIT_MS);
   }
   try {
-    return (await lookupInCore(url)).path;
+    const { path } = await lookupInCore(url);
+    rememberFile(url, path);
+    return path;
   } catch (_error) {
-    return undefined;
+    // no server was ever started: what this app run already knows
+    return coreServes(s) ? undefined : knownFile(url);
   }
 }
 
@@ -122,29 +127,6 @@ export function playbackUrlFor(
   }
 }
 
-// Until the server is ready or has failed, at most `SERVER_WAIT_MS`.
-function serverSettled(s: ManagerState): Promise<void> {
-  const settled = () =>
-    s.serverState.status === 'ready' || s.serverState.status === 'failed';
-  if (settled()) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    let unsubscribe: (() => void) | undefined;
-    const done = () => {
-      clearTimeout(timer);
-      unsubscribe?.();
-      resolve();
-    };
-    const timer = setTimeout(done, SERVER_WAIT_MS);
-    unsubscribe = subscribeServerState(() => {
-      if (settled()) {
-        done();
-      }
-    });
-  });
-}
-
 /** What the video hook asks of the manager for a plain video file. */
 export interface PlainVideoCache {
   isDefaultContext: boolean;
@@ -191,8 +173,18 @@ export async function playableUrl(
   if (!hls && !isCorePlainVideoUrl(url)) {
     return fallbackToOrigin(url, 'UNSUPPORTED_URL');
   }
+  // a video seen before plays from its file while no server answers
+  const offline = () => (hls || coreServes(s) ? undefined : knownFile(url));
+  const paused = s.stoppedByBackground ? offline() : undefined;
+  if (paused) {
+    return paused;
+  }
   if (!coreMissing(s)) {
-    await serverSettled(s);
+    await serverSettled(s, SERVER_WAIT_MS);
+  }
+  const file = offline();
+  if (file) {
+    return file;
   }
   if (hls || s.serverState.status !== 'ready') {
     return playbackUrlFor(s, false, url);
