@@ -112,6 +112,26 @@ fn keeps_only_a_body_whose_end_can_be_trusted() {
     }
 }
 
+/// An iOS transport reports a body cut between two chunks as a clean end, so
+/// what arrived is not the length of the file.
+#[test]
+fn a_clean_close_does_not_give_the_length_of_a_range() {
+    let wire = Wire::scripted(|hand| {
+        if hand.asked.headers.contains_key("range") {
+            hand.answer(206, "content-range:bytes 3-4/5\n", b"eo");
+        } else {
+            hand.head(200, "", 0);
+            hand.send(b"vid");
+            hand.end(Ok(()), 0);
+        }
+    });
+    let folder = Folder::new();
+    let server = wire.server(&folder);
+    let path = proxied("http://public.test/a.mp4");
+    let player = Player::ask(server.port(), "GET", &path, "Range: bytes=3-4\r\n");
+    assert_eq!(player.whole(), (206, b"eo".to_vec()));
+}
+
 #[test]
 fn stops_the_hop_of_a_player_that_left() {
     let (first, begun) = channel();

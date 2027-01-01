@@ -13,10 +13,13 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **iOS: a segment sent chunked over HTTP/1.1 is not kept.** `NSURLSession` takes a connection closed between
   two chunks for the end of the body, so such a body is played and not written to the cache. A body with a
   `Content-Length`, and any body over HTTP/2 or HTTP/3, is kept. Android keeps chunked bodies.
+- **A body with no `Content-Length` and no mark of its end can be cut without anyone knowing** (on iOS this
+  includes chunked HTTP/1.1). The player gets what came. Nothing of it is kept, and a byte range of an `.mp4`
+  that is still downloading is then asked of the origin.
 - **iOS: the private-origin check is of the name, not of the connection.** The core looks the name up before a
   request and `NSURLSession` looks it up again, so a name that answers differently the second time (DNS
   rebinding) is not caught. Behind a proxy, on both platforms, the proxy's look-up decides.
-- **iOS: at most 16 requests wait at once for a player that does not read.** A further one fails, and can be
+- **At most 16 requests wait at once for a player that does not read.** A further one fails, and can be
   asked again.
 - **A slow origin can leave the first screen blank for long.** With segments arriving slower than they play, one
   iOS run showed no picture for over 110 s although all had arrived after 41 s. The cause is not known.

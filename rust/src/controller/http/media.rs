@@ -149,7 +149,8 @@ pub(crate) async fn warm(
         });
     }
     match reader.length().await {
-        Ok(_) => Ok(()),
+        // Played as far as it came, and not kept.
+        Ok(_) | Err(Unended::Closed) => Ok(()),
         Err(_) => Err(Failure::of("cut-off")),
     }
 }
@@ -266,7 +267,8 @@ async fn cut_download(
         None => match reader.length().await {
             Ok(total) => total,
             Err(Unended::Cut) => return Some(cut_off()),
-            Err(Unended::NotHeld) => return None,
+            // The origin is asked for the range instead.
+            Err(Unended::NotHeld | Unended::Closed) => return None,
         },
     };
     let Ok(Some((first, last))) = span(asked, total) else {

@@ -219,5 +219,5 @@ pub(crate) async fn fetch(
         ),
     );
     drop(listed);
-    feed.end(ended);
+    feed.end(ended, answered.ends_when_closed());
 }

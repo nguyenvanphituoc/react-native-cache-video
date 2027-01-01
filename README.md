@@ -308,6 +308,7 @@ first request: set your factory in `Application.onCreate`. On iOS, React Native'
 
 ```objc
 #import <react-native-cache-video/RNCVOriginSession.h>
+// With `use_frameworks!`: <react_native_cache_video/RNCVOriginSession.h>
 
 RNCVSetURLSessionConfigurationProvider(^{
   return NSURLSessionConfiguration.defaultSessionConfiguration; // your settings here

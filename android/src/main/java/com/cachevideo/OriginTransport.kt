@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import okhttp3.Call
@@ -36,6 +37,9 @@ internal class OriginTransport(app: () -> OkHttpClient) {
   private class PrivateAddressException : IOException("private origin refused")
 
   private val hops = ConcurrentHashMap<Long, Hop>()
+
+  // A paused hop keeps its connection and what that one has buffered.
+  private val paused = AtomicInteger()
 
   // Not the client's dispatcher: its queue is the app's, and a paused hop would
   // hold one of its places.
@@ -143,9 +147,20 @@ internal class OriginTransport(app: () -> OkHttpClient) {
         return
       }
       when (RustCore.hopData(id, buffer, length)) {
-        PAUSE -> hop.resumed.acquireUninterruptibly()
+        PAUSE -> waitForResume(hop)
         GONE -> hop.cancelled = true
       }
+    }
+  }
+
+  private fun waitForResume(hop: Hop) {
+    try {
+      if (paused.incrementAndGet() > MOST_PAUSED) {
+        throw IOException("too many requests wait for their players")
+      }
+      hop.resumed.acquireUninterruptibly()
+    } finally {
+      paused.decrementAndGet()
     }
   }
 
@@ -166,6 +181,7 @@ internal class OriginTransport(app: () -> OkHttpClient) {
     const val CONNECT_SECONDS = 10L
     const val SILENCE_SECONDS = 30L
     const val BLOCK = 32 * 1024
+    const val MOST_PAUSED = 16
 
     // The codes of rncv_core.h.
     const val DELIMITED = 2

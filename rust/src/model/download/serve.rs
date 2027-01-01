@@ -29,6 +29,8 @@ struct Progress {
     received: u64,
     /// `Some(false)` when the body did not arrive whole.
     end: Option<bool>,
+    /// It ended where the connection closed, as a cut body would too.
+    closed: bool,
 }
 
 #[derive(Default)]
@@ -158,8 +160,12 @@ impl Feed {
         !kept.audience.stopped && write()
     }
 
-    pub fn end(&self, whole: bool) {
-        self.progress.send_modify(|p| p.end = Some(whole));
+    /// `closed` when nothing tells this end from a cut one.
+    pub fn end(&self, whole: bool, closed: bool) {
+        self.progress.send_modify(|p| {
+            p.end = Some(whole);
+            p.closed = closed;
+        });
     }
 }
 
@@ -169,6 +175,8 @@ pub(crate) enum Unended {
     Cut,
     /// The disk takes nothing, so the body cannot be held until it ends.
     NotHeld,
+    /// It ended where the connection closed, so what arrived may be a part.
+    Closed,
 }
 
 /// One reader of a download. The bytes from where it stands stay at hand.
@@ -216,11 +224,12 @@ impl Reader {
     /// Waits for the end of the body, and gives its length.
     pub async fn length(&mut self) -> Result<u64, Unended> {
         loop {
-            let (received, end) = {
+            let (received, end, closed) = {
                 let p = self.download.progress.borrow_and_update();
-                (p.received, p.end)
+                (p.received, p.end, p.closed)
             };
             match end {
+                Some(true) if closed => return Err(Unended::Closed),
                 Some(true) => return Ok(received),
                 Some(false) => return Err(Unended::Cut),
                 None if self.download.spool.lock().lost => return Err(Unended::NotHeld),
