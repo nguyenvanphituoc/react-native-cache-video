@@ -1,17 +1,17 @@
-//! The ranges of an MP4: which addresses have them cut from the whole file,
+//! The ranges of a video of one file: which addresses have them cut from it,
 //! and which bytes a `Range` header names.
 
 use hyper::header::HeaderValue;
 
-use crate::model::policy::cache_name;
+use crate::model::policy::{self, cache_name};
 use crate::model::Core;
 
-/// Whether `address` is a plain MP4 or QuickTime file and not a part of an HLS
-/// playlist.
+/// Whether `address` is a video of one file, as an MP4, and not a part of an
+/// HLS playlist.
 pub(crate) fn is_mp4(core: &Core, address: &str) -> bool {
     let path = cache_name::parse(address).map(|url| url.path);
     let extension = cache_name::extension(path.as_deref().unwrap_or(""));
-    ["mp4", "m4v", "mov"]
+    policy::FILES
         .iter()
         .any(|kind| extension.eq_ignore_ascii_case(kind))
         && !core.names.in_fmp4(address)

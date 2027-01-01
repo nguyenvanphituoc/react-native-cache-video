@@ -116,13 +116,13 @@ fn files_the_old_registry_does_not_list_are_kept_as_loose_and_leave_only_by_size
     assert!(!folder.exists(&name("stray1.ts")));
     drop(again);
 
-    // a size limit counts them with the rest: the counted video used least
-    // goes first, until two videos are left
+    // a size limit counts them with the rest: they go first, until two videos
+    // are left
     let sized = Index::start(&folder.0, PolicyKind::LfuSize, 30.0).unwrap();
     assert_eq!(sized.index.keys().len(), 2);
     assert!(
-        !folder.exists(&name("movie.mp4")),
-        "the counted one used least"
+        !folder.exists(&name("stray2.ts")) && folder.exists(&name("movie.mp4")),
+        "the one nobody listed goes before a listed one"
     );
     drop(sized);
 

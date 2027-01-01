@@ -5,9 +5,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod claims;
 pub mod download;
 pub mod index;
 pub mod log_ring;
+pub(crate) mod naming;
 pub mod origin;
 pub mod playlist;
 pub mod policy;
@@ -20,6 +22,7 @@ pub(crate) const ORIGIN_PARAMETER: &str = "__hls_origin_url";
 pub(crate) const SECRET_PARAMETER: &str = "__rncv_secret";
 
 /// Where and how files are kept.
+#[derive(Clone)]
 pub struct Cache {
     pub folder: PathBuf,
     /// Query parameters that are not part of a cache key.

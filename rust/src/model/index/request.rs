@@ -24,13 +24,19 @@ impl Inner {
             .iter()
             .map(|(key, count)| (key.as_str(), *count))
             .collect();
-        let candidates: Vec<Candidate> = self
-            .entries
-            .iter()
+        // The files nobody listed come first: they are the first to go.
+        let loose = self.entries.iter().filter(|entry| entry.loose);
+        let listed = self.entries.iter().filter(|entry| !entry.loose);
+        let unfit = match self.kind {
+            PolicyKind::Lfu => self.uncounted(),
+            _ => HashSet::new(),
+        };
+        let candidates: Vec<Candidate> = loose
+            .chain(listed)
             .filter(|entry| {
                 Some(entry.key.as_str()) != spared
                     && !protected.contains(&entry.key)
-                    && !(self.kind == PolicyKind::Lfu && entry.loose)
+                    && !unfit.contains(&entry.key)
             })
             .take(MAX_CANDIDATES)
             .map(|entry| Candidate {

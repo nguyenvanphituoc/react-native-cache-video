@@ -61,6 +61,15 @@ impl State {
         }
     }
 
+    /// Puts the window's videos that wait ahead of the others, in its order.
+    fn window_first(&mut self) {
+        let wanted = &self.wanted;
+        let place = |address: &String| wanted.iter().position(|a| a == address);
+        self.pending
+            .make_contiguous()
+            .sort_by_key(|address| place(address).unwrap_or(usize::MAX));
+    }
+
     /// Stops and forgets every video that `keep` does not hold.
     fn keep_only(&mut self, keep: impl Fn(&str) -> bool) {
         self.pending.retain(|address| keep(address));
@@ -176,9 +185,10 @@ impl Prefetch {
     }
 
     /// Takes the first `window` of `addresses` as the window, in their order.
-    /// The work for a video that left it is stopped, the videos that stay go
-    /// on, and the same window again changes nothing. An empty window stops
-    /// everything. Returns how many videos are in the window.
+    /// Its videos go ahead of those asked for one by one. The work for a video
+    /// that left it is stopped, unless it was asked for by itself too, the
+    /// videos that stay go on, and the same window again changes nothing.
+    /// Returns how many videos are in the window.
     pub fn start(&self, addresses: &[String]) -> Result<usize, Refused> {
         self.has_cache()?;
         let accepted = {
@@ -193,9 +203,6 @@ impl Prefetch {
             if wanted != state.wanted {
                 state.ended.retain(|_, files| files.is_some());
             }
-            if wanted.is_empty() {
-                state.added.clear();
-            }
             state.wanted = wanted;
             state.leave();
             let added = state.added.clone();
@@ -203,19 +210,22 @@ impl Prefetch {
             for address in state.wanted.clone() {
                 state.queue(&address);
             }
+            state.window_first();
             state.wanted.len()
         };
         self.pump();
         Ok(accepted)
     }
 
-    /// Downloads `addresses` too, after what waits; the window is not changed.
-    /// Returns how many different addresses were taken.
+    /// Downloads `addresses` too, ahead of the ones asked for before them and
+    /// behind the window, which is not changed. Returns how many different
+    /// addresses were taken.
     pub fn add(&self, addresses: &[String]) -> Result<usize, Refused> {
         self.has_cache()?;
         let accepted = {
             let mut state = self.lock();
             let mut taken = HashSet::new();
+            let waited = state.pending.len();
             for address in addresses {
                 if address.is_empty() || !taken.insert(address.as_str()) {
                     continue;
@@ -228,6 +238,9 @@ impl Prefetch {
                     state.queue(address);
                 }
             }
+            let new = state.pending.len() - waited;
+            state.pending.rotate_right(new);
+            state.window_first();
             taken.len()
         };
         self.pump();

@@ -7,6 +7,7 @@ use super::state::{Entry, Inner};
 use super::types::PolicyKind;
 use super::{CANDIDATES, KEEP_AT_LEAST, PART_SUFFIX};
 use crate::model::log_ring as log;
+use crate::model::policy::{self, cache_name};
 use crate::model::registry::{array, quoted};
 
 impl Inner {
@@ -14,10 +15,7 @@ impl Inner {
     pub(super) fn over_limit(&self) -> bool {
         match self.kind {
             PolicyKind::Free => false,
-            PolicyKind::Lfu => {
-                let counted = self.entries.iter().filter(|entry| !entry.loose).count();
-                counted as u64 > self.capacity
-            }
+            PolicyKind::Lfu => self.videos() as u64 > self.capacity,
             PolicyKind::LfuSize => {
                 self.entries.len() > KEEP_AT_LEAST
                     && self.entries.iter().map(Entry::bytes).sum::<u64>() > self.capacity
@@ -50,10 +48,47 @@ impl Inner {
         protected
     }
 
-    /// JavaScript's `findVictim` / `findLFUKey`: the counted entry used least,
+    /// Whether the file called `name` is a video, or a part of one, by itself.
+    fn on_its_own(&self, name: &str) -> bool {
+        !self.videos_are_parts
+            && name
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| policy::FILES.contains(&extension))
+    }
+
+    /// The videos a count limit counts: the listed ones, and the files nobody
+    /// listed that are a video on their own. A playlist or a segment nobody
+    /// listed is a part of an HLS video, and does not count until the video is
+    /// read and takes it in: counting each would take such a video apart.
+    fn videos(&self) -> usize {
+        let listed = self.entries.iter().filter(|entry| !entry.loose).count();
+        let alone: HashSet<String> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.loose && self.on_its_own(&entry.key))
+            .map(|entry| cache_name::whole_of(&entry.key))
+            .collect();
+        listed + alone.len()
+    }
+
+    /// The files nobody listed that a count limit leaves alone.
+    pub(super) fn uncounted(&self) -> HashSet<String> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.loose && !self.on_its_own(&entry.key))
+            .map(|entry| entry.key.clone())
+            .collect()
+    }
+
+    /// First the files nobody listed, the oldest first. Then as JavaScript's
+    /// `findVictim` / `findLFUKey`: the counted entry used least,
     /// the first of a tie in the order the counts were made; when nothing is
     /// counted (a count of 0 is "not counted yet"), the oldest by use.
     pub(super) fn pick(&self, skip: impl Fn(&str) -> bool) -> Option<String> {
+        let loose = self.entries.iter().filter(|entry| entry.loose);
+        if let Some(entry) = loose.map(|entry| &entry.key).find(|key| !skip(key)) {
+            return Some(entry.clone());
+        }
         let mut least = u64::MAX;
         let mut chosen: Option<&str> = None;
         for (key, count) in &self.counts {
@@ -107,15 +142,10 @@ impl Inner {
         let protected = self.protected();
         let mut evicted = false;
         if self.kind == PolicyKind::Lfu {
-            let loose: HashSet<String> = self
-                .entries
-                .iter()
-                .filter(|entry| entry.loose)
-                .map(|entry| entry.key.clone())
-                .collect();
-            while (self.entries.len() - loose.len()) as u64 > self.capacity {
+            let unfit = self.uncounted();
+            while self.videos() as u64 > self.capacity {
                 let skip = |key: &str| {
-                    Some(key) == spared || protected.contains(key) || loose.contains(key)
+                    Some(key) == spared || protected.contains(key) || unfit.contains(key)
                 };
                 let Some(victim) = self.pick(skip) else {
                     break;
@@ -127,10 +157,10 @@ impl Inner {
         }
         let mut total: u64 = self.entries.iter().map(Entry::bytes).sum();
         let mut passed = HashSet::new();
-        let mut looked = 0;
+        // As in JavaScript, a pass gives up after ten videos that may not go;
+        // those that go are not counted, so it ends within the limit.
         while total > self.capacity {
-            looked += 1;
-            if self.entries.len() <= KEEP_AT_LEAST || looked > CANDIDATES {
+            if self.entries.len() <= KEEP_AT_LEAST || passed.len() >= CANDIDATES {
                 break;
             }
             let skip = |key: &str| Some(key) == spared || passed.contains(key);

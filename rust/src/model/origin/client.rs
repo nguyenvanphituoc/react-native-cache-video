@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{
-    HeaderMap, AUTHORIZATION, COOKIE, LOCATION, PROXY_AUTHORIZATION, WWW_AUTHENTICATE,
+    HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, PROXY_AUTHORIZATION, USER_AGENT,
+    WWW_AUTHENTICATE,
 };
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Response, Url};
@@ -19,6 +20,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::ClientConfig;
 use rustls_platform_verifier::Verifier;
 
+use super::decode::unpacked;
 use super::guard::{is_allowed, Guard};
 use super::hop;
 #[cfg(target_os = "android")]
@@ -33,6 +35,14 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const FILE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 /// Redirects followed for one request.
 const MAX_REDIRECTS: usize = 10;
+
+/// What a request says of itself when neither the player nor the app's rules
+/// did: some origins refuse one that says nothing.
+const AGENT: &str = "react-native-cache-video";
+
+/// The address an answer came from, noted on it after a redirect.
+#[derive(Clone)]
+pub(crate) struct Moved(pub(crate) String);
 
 /// Set once the Android verifier has had its start-up, which only Java can give.
 #[cfg(target_os = "android")]
@@ -151,7 +161,7 @@ impl Origin {
     }
 
     /// Asks the origin and follows its redirects, at most `MAX_REDIRECTS`. An
-    /// answer of any other status is `Ok`. Nothing is connected for a refused
+    /// answer of any other status is `Ok`. A compressed body is unpacked. Nothing is connected for a refused
     /// address or while the verifier is not ready. The header rules are judged
     /// again for the host of each hop: a header a rule gave is not sent to a
     /// host the rules do not name. The headers the caller gave stay on every
@@ -185,6 +195,9 @@ impl Origin {
             if let (Some(rules), Some(host), false) = (&rules, url.host_str(), downgraded) {
                 rules.apply(host, &mut sent);
             }
+            if sent.get(USER_AGENT).is_none_or(HeaderValue::is_empty) {
+                sent.insert(USER_AGENT, HeaderValue::from_static(AGENT));
+            }
             let client = match url.host_str().is_some_and(is_allowed) {
                 true => &self.unpooled,
                 false => &self.client,
@@ -213,6 +226,10 @@ impl Origin {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| url.join(value).ok())
             else {
+                let mut answer = unpacked(&method, answer, self.file_limit).await;
+                if hops > 0 {
+                    answer.extensions_mut().insert(Moved(url.into()));
+                }
                 return Ok(answer);
             };
             if hops == MAX_REDIRECTS {

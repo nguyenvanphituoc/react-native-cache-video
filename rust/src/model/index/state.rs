@@ -25,9 +25,10 @@ pub(super) struct Entry {
     /// When the video was last read or added, in milliseconds since 1970.
     pub(super) at: u64,
     pub(super) files: Vec<FileRec>,
-    /// A file adopted at start that nobody listed. It is not a video the app
-    /// counted, so a count limit neither counts nor evicts it; a size limit
-    /// may still evict it. Written as `"loose":true`; an older index has none.
+    /// A file adopted at start that nobody listed, until it is read or a video
+    /// takes it in. A limit that counts it evicts it first: a size limit counts
+    /// all of them, a count limit those that are a video by themselves. Written
+    /// as `"loose":true`; an older index has none.
     pub(super) loose: bool,
 }
 
@@ -55,6 +56,9 @@ pub(super) struct Inner {
     /// Videos the app asked to keep: never a candidate, never deleted by a
     /// reply or by the built-in policy.
     pub(super) kept: HashSet<String>,
+    /// A playlist here lists `.mp4`-like segments: none of those nobody listed
+    /// is taken for a video.
+    pub(super) videos_are_parts: bool,
     /// The one eviction request waiting for an answer.
     pub(super) pending: Option<Pending>,
     /// Requests that ran out of time, newest last.
@@ -194,6 +198,8 @@ impl Inner {
         };
         let mut entry = self.entries.remove(at);
         entry.at = now_ms();
+        // A video that is read is one the app has.
+        entry.loose = false;
         self.entries.push(entry);
         match self.counts.iter_mut().find(|(key, _)| key == owner) {
             Some((_, count)) => *count += 1,

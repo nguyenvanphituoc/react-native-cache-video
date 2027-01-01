@@ -6,6 +6,7 @@ use hyper::header::{
 };
 use hyper::StatusCode;
 
+use crate::model::origin::Unpacked;
 use crate::model::policy::cache_name::Part;
 
 /// What the origin said before the body.
@@ -16,7 +17,8 @@ pub(crate) struct Answered {
     pub content_range: Option<HeaderValue>,
     pub encoding: Option<HeaderValue>,
     pub announced: Option<u64>,
-    pub(super) chunked: bool,
+    /// The body says itself where it ends: in chunks, or compressed.
+    pub(super) delimited: bool,
 }
 
 /// Whether the origin says its answer is a web page or other text.
@@ -47,9 +49,16 @@ impl Answered {
                 .filter(|value| value.as_bytes() != b"identity")
                 .cloned(),
             announced: text(CONTENT_LENGTH).and_then(|value| value.parse().ok()),
-            chunked: text(TRANSFER_ENCODING)
-                .is_some_and(|value| value.to_ascii_lowercase().contains("chunked")),
+            delimited: answer.extensions().get::<Unpacked>().is_some()
+                || text(TRANSFER_ENCODING)
+                    .is_some_and(|value| value.to_ascii_lowercase().contains("chunked")),
         }
+    }
+
+    /// Whether nothing tells a whole body from one that was cut: it ends where
+    /// the connection closes.
+    pub fn ends_when_closed(&self) -> bool {
+        self.announced.is_none() && !self.delimited
     }
 
     /// Whether a body that ended after `received` bytes is the whole file.
@@ -59,7 +68,7 @@ impl Answered {
             && self.encoding.is_none()
             && match self.announced {
                 Some(announced) => announced == received,
-                None => self.chunked,
+                None => self.delimited,
             }
     }
 

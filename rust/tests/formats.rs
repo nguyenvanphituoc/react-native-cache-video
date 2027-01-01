@@ -7,7 +7,7 @@ use common::videos::{mapped, App, BODY};
 use common::{eventually, settle, Player, Upstream};
 
 const REASON: &str = "rncv-core: unsupported format";
-const UNSUPPORTED: [&str; 4] = ["/a.webm", "/a.avi", "/a.wmv", "/clip"];
+const UNSUPPORTED: [&str; 4] = ["/a.mkv", "/a.flv", "/a.ogv", "/clip"];
 
 fn origin() -> Upstream {
     mapped(2, |_, _| false)
@@ -74,7 +74,7 @@ fn refuses_other_kinds_as_unsupported() {
 fn refuses_the_same_way_twice_and_stores_nothing() {
     let app = App::new();
     let origin = origin();
-    let address = origin.url("/a.webm");
+    let address = origin.url("/a.mkv");
     assert_unsupported(&app, &address);
     assert_unsupported(&app, &address);
     settle();

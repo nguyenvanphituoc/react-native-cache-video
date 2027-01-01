@@ -7,8 +7,9 @@ pub mod cache_name;
 pub mod keyrules;
 pub mod originheaders;
 
-/// The videos that are cached, by the extension of their address.
-const VIDEOS: [&str; 4] = ["m3u8", "mp4", "m4v", "mov"];
+/// The videos of one file that are cached, by the extension of their address.
+/// HLS, whose extension is `m3u8`, is cached too.
+pub(crate) const FILES: [&str; 6] = ["mp4", "m4v", "mov", "webm", "avi", "wmv"];
 /// The extensions of the files a playlist is made of.
 const PARTS: [&str; 13] = [
     "ts", "m4s", "m4a", "aac", "ac3", "ec3", "mp3", "vtt", "webvtt", "key", "cmfv", "cmfa", "cmft",
@@ -24,7 +25,8 @@ fn extension_of(address: &str) -> String {
 
 /// Whether the app may ask for `address` to be cached.
 pub(crate) fn is_video(address: &str) -> bool {
-    VIDEOS.contains(&extension_of(address).as_str())
+    let extension = extension_of(address);
+    extension == "m3u8" || FILES.contains(&extension.as_str())
 }
 
 /// Whether a player may ask for `address` with no playlist served that lists it.

@@ -90,13 +90,14 @@ impl Server {
             tokio::net::TcpListener::from_std(listener)?
         };
         let caching = cache.is_some();
+        let names = playlist::Names::open(cache.as_ref().map(|cache| cache.folder.as_path()));
         let core = Core {
             origin,
             cache,
             port,
             secret: secret.clone(),
             flights: Flights::default(),
-            names: playlist::Names::default(),
+            names,
             journal: Arc::clone(&journal),
             prefetch: Prefetch::new(runtime.handle().clone(), warm),
             players: Players::default(),

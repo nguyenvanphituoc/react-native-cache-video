@@ -197,6 +197,10 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        // The names noted beside the folder go with it.
+        let mut notes = self.0.clone().into_os_string();
+        notes.push(".rncv-names");
+        let _ = std::fs::remove_file(notes);
     }
 }
 

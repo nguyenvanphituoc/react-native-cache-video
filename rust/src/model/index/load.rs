@@ -2,13 +2,34 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 
 use super::json::{parse, Json};
 use super::state::{Entry, FileRec, Inner};
 use super::types::{IndexError, Notice};
 use super::{
-    fnv, valid_key, valid_name, DAMAGED, INDEX_FILE, INDEX_TEMP, JOURNAL_FILE, PART_SUFFIX, VERSION,
+    fnv, valid_key, valid_name, DAMAGED, DATA_PREFIX, INDEX_FILE, INDEX_TEMP, JOURNAL_FILE,
+    PART_SUFFIX, VERSION,
 };
+use crate::model::download::forget_total;
+
+/// Deletes every file of the cache in `folder`, and the index, without reading
+/// it: what `clear` can still do when no index could be written. The names of
+/// the cached files that are gone.
+pub(crate) fn empty(folder: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.starts_with(DATA_PREFIX) && fs::remove_file(item.path()).is_ok() {
+            forget_total(&item.path());
+            removed.push(name);
+        }
+    }
+    for name in [INDEX_FILE, JOURNAL_FILE] {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    removed
+}
 
 impl Inner {
     /// Reads the index of the folder into `self`, or migrates, or adopts.

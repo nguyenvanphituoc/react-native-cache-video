@@ -14,7 +14,7 @@ use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
 use crate::model::index::{Index, NewFile};
-use crate::model::policy::cache_name;
+use crate::model::policy::{self, cache_name};
 
 mod journal;
 mod json;
@@ -77,7 +77,7 @@ impl State {
             return (video.clone(), false);
         }
         let extension = cache_name::extension(&whole).to_ascii_lowercase();
-        match ["mp4", "m4v", "mov"].contains(&extension.as_str()) {
+        match policy::FILES.contains(&extension.as_str()) {
             true => (whole, true),
             false => (self.current.clone(), false),
         }

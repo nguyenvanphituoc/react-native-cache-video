@@ -13,7 +13,7 @@
   {"why":"non-ASCII host","url":"https://ünï.example.com/a.ts","name":"4E64B771.ts"},
   {"why":"surrogate pairs","url":"https://cdn.example.com/😀/𝔸.ts?q=😀","name":"BA21B23.ts"},
   {"why":"surrogate pairs written as escapes","url":"https://cdn.example.com/%F0%9F%98%80.ts","name":"7C462D1E.ts"},
-  {"why":"escapes are decoded before parsing","url":"https://cdn.example.com/my%20video/seg%231.ts?x=1","name":"32478A5D"},
+  {"why":"escapes are decoded before parsing, but an escaped hash stays in the path","url":"https://cdn.example.com/my%20video/seg%231.ts?x=1","name":"6B800CB.ts"},
   {"why":"an escaped separator","url":"https://cdn.example.com/o/videos%2Fa%2Fseg.ts?alt=media","name":"1681519B.ts"},
   {"why":"an escaped query","url":"https://cdn.example.com/a.ts%3Fb=1","name":"1E7319F6.ts"},
   {"why":"escapes left after one decoding","url":"https://cdn.example.com/a%2541.ts?v=%2520","name":"5CD5D0CD.ts"},

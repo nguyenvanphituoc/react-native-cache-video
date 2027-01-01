@@ -59,6 +59,11 @@ impl Writing {
     /// they belong to this video.
     pub fn lists(&self, files: Vec<(bool, String)>) {
         let mut state = self.journal.lock();
+        // What the folder held without anyone listing it is this video's.
+        if let Some(index) = state.index.as_ref().filter(|_| state.allows(self)) {
+            let names = files.iter().map(|(_, file)| file.clone()).collect();
+            index.adopt(&self.video, &names);
+        }
         for (playlist, file) in files {
             if playlist {
                 let video = state.videos.entry(self.video.clone()).or_default();

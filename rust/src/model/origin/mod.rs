@@ -7,6 +7,7 @@ use std::fmt;
 use reqwest::StatusCode;
 
 mod client;
+mod decode;
 mod guard;
 mod hop;
 mod revocation;
@@ -14,7 +15,9 @@ mod revocation;
 pub(crate) use client::is_web_address;
 #[cfg(target_os = "android")]
 pub(crate) use client::verifier_started;
+pub(crate) use client::Moved;
 pub use client::Origin;
+pub(crate) use decode::Unpacked;
 pub(crate) use guard::allow_private_hosts;
 pub use guard::{is_public, Guard};
 pub use revocation::OcspOnlyPlatform;

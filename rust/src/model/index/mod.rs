@@ -28,6 +28,7 @@ mod handle;
 mod journal;
 mod json;
 mod load;
+mod loose;
 mod migrate;
 mod policy;
 mod request;
@@ -35,6 +36,7 @@ mod state;
 mod types;
 
 pub use handle::{Hold, Index};
+pub(crate) use load::empty;
 pub use types::{IndexError, NewFile, Notice, PolicyKind, Reply, Started};
 
 /// The index file, in the cache folder.
@@ -71,8 +73,8 @@ const VERSION: u64 = 1;
 /// A read does not write the index at once; a change of structure does.
 const ACCESS_WRITE_EVERY: Duration = Duration::from_secs(5);
 const MAX_KEY: usize = 1024;
-/// JavaScript's `LFUSizePolicy` looks at this many candidates at most.
-const CANDIDATES: u32 = 10;
+/// JavaScript's `LFUSizePolicy` passes over this many candidates at most.
+const CANDIDATES: usize = 10;
 /// ... and never takes the last entries.
 const KEEP_AT_LEAST: usize = 2;
 /// The largest count a JSON number holds exactly.

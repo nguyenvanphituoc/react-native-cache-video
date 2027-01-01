@@ -6,13 +6,14 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hyper::body::Bytes;
 
 use super::fetch::Audience;
 use super::totals::totals;
 use super::TEMP_SUFFIX;
-use crate::model::policy::cache_name::Part;
+use crate::model::policy::cache_name::{self, Part};
 
 /// The most of a body that is held in memory when the disk takes nothing.
 pub(super) const WINDOW: usize = 4 * 1024 * 1024;
@@ -191,8 +192,25 @@ pub(crate) fn prepare(folder: &Path) {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().ends_with(TEMP_SUFFIX) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(TEMP_SUFFIX) || left_by_an_earlier_version(&name, &entry) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// How long a `.part` file must have lain untouched before it counts as left.
+const LEFT_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Whether `name` is a temporary file of the downloader of version 0.8.1,
+/// `react-native-cache-video-<name>.part`, that nothing writes any more.
+fn left_by_an_earlier_version(name: &str, entry: &fs::DirEntry) -> bool {
+    let ours = cache_name::key_in(name).is_some() && name.ends_with(".part");
+    ours && entry
+        .metadata()
+        .and_then(|about| about.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age >= LEFT_AFTER)
 }

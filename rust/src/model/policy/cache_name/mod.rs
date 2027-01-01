@@ -6,6 +6,7 @@
 //! has its own parser for `http` and `https` addresses instead of using the one
 //! the download client uses.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 mod address;
@@ -20,6 +21,22 @@ use encoding::{decode_uri_component, pairs, sort_by_name};
 
 /// Every file of the cache folder starts with this and a `-`.
 const PREFIX: &str = "react-native-cache-video";
+
+/// Stands, through the decoding, for a `#` that the address wrote as `%23`: a
+/// character of the private use area, as it is encoded.
+const HASH: &str = "%EE%80%A3";
+
+/// `address` with each `%23` before its fragment kept apart. The address is
+/// decoded before it is parsed, as JavaScript did it, and a `#` decoded there
+/// would start a fragment, so that what follows it named no file. Every other
+/// address is left as it is, and so keeps its name.
+fn keeping_hashes(address: &str) -> Cow<'_, str> {
+    let (front, fragment) = address.split_at(address.find('#').unwrap_or(address.len()));
+    match front.contains("%23") {
+        true => Cow::Owned(front.replace("%23", HASH) + fragment),
+        false => Cow::Borrowed(address),
+    }
+}
 
 /// The path's extension without its dot, or nothing.
 pub(crate) fn extension(path: &str) -> &str {
@@ -53,7 +70,8 @@ pub fn file_name_with(
     denylist: &[String],
     rules: Option<&keyrules::KeyRules>,
 ) -> Option<(String, Vec<usize>)> {
-    let url = parse(&decode_uri_component(address)?)?;
+    let kept_apart = keeping_hashes(address);
+    let url = parse(&decode_uri_component(&kept_apart)?)?;
     let mut parts = keyrules::Parts {
         host: url.host.clone(),
         path: url.path.clone(),
@@ -78,7 +96,11 @@ pub fn file_name_with(
         query.join("&")
     ));
     // The extension is the address's own: a rule does not change the file type.
-    let name = match extension(&url.path) {
+    let mut own = extension(&url.path);
+    if matches!(kept_apart, Cow::Owned(_)) {
+        own = own.split(HASH).next().unwrap_or(own);
+    }
+    let name = match own {
         "" => hash,
         extension => format!("{hash}.{extension}"),
     };
@@ -88,6 +110,11 @@ pub fn file_name_with(
 /// Where the file called `name` lives in `folder`.
 pub fn file_in(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{PREFIX}-{name}"))
+}
+
+/// The name, without folder and prefix, of the file called `file`.
+pub(crate) fn key_in(file: &str) -> Option<&str> {
+    file.strip_prefix(PREFIX)?.strip_prefix('-')
 }
 
 /// A relative playlist line without its query, when it has one: JavaScript's

@@ -211,6 +211,9 @@ pub(crate) fn content_type(address: &str, fmp4: bool) -> &'static str {
     match extension.to_ascii_lowercase().as_str() {
         "m4s" | "mp4" | "m4v" | "cmfv" => "video/mp4",
         "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "wmv" => "video/x-ms-wmv",
         "m4a" | "cmfa" => "audio/mp4",
         "aac" => "audio/aac",
         "vtt" => "text/vtt",

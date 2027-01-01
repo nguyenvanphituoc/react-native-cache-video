@@ -19,6 +19,14 @@ pub(super) fn running() -> MutexGuard<'static, Option<Server>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What the last caching server kept, for a lookup while none runs: the app
+/// in the background still plays its files.
+static KEPT: Mutex<Option<Cache>> = Mutex::new(None);
+
+pub(super) fn kept() -> Option<Cache> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// One journal for the app: reports not yet taken outlive a stopped server.
 pub(super) fn journal() -> &'static Arc<Journal> {
     static JOURNAL: OnceLock<Arc<Journal>> = OnceLock::new();
@@ -56,6 +64,7 @@ pub(crate) fn serve(port: i32, cache_folder: &str, denylist: &str, guarded: bool
             folder,
             denylist: denylist.split_terminator('\n').map(String::from).collect(),
         };
+        *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(cache.clone());
         replace(&mut running(), |origin| {
             Server::journaled(port, origin, cache, Arc::clone(journal()), guarded)
         })

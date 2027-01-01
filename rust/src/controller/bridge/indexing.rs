@@ -3,12 +3,20 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::cache::drop_prefetch;
 use super::server::journal;
 use crate::model::{index, registry};
 use crate::INVALID_ARGUMENT;
 
 /// The index of the cache folder, when the app asked for one.
 static INDEX: Mutex<Option<Arc<index::Index>>> = Mutex::new(None);
+
+/// The folder of an index that could not be started: `clear` still empties it.
+static REFUSED: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn refused() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
+    REFUSED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 pub(super) fn the_index() -> Option<Arc<index::Index>> {
     INDEX.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -28,6 +36,7 @@ pub(crate) fn index_start(folder: &str, policy: i32, capacity: f64, owned: bool)
             journal().attach(None);
             drop(old);
         }
+        *refused() = None;
         if !owned {
             return Ok(Vec::new());
         }
@@ -36,7 +45,11 @@ pub(crate) fn index_start(folder: &str, policy: i32, capacity: f64, owned: bool)
         if !folder.is_absolute() {
             return Err(index::IndexError::BadArgument);
         }
-        let started = index::Index::start(&folder, kind, capacity)?;
+        let started = index::Index::start(&folder, kind, capacity).inspect_err(|error| {
+            if matches!(error, index::IndexError::Unwritable) {
+                *refused() = Some(folder.clone());
+            }
+        })?;
         journal().attach(Some(Arc::clone(&started.index)));
         *slot = Some(started.index);
         Ok(started.notices)
@@ -123,6 +136,8 @@ pub(crate) fn index_release(owner: &str) {
 /// its files. The names deleted, as a JSON array; `None` without an index.
 pub(crate) fn index_remove(owner: &str) -> Option<String> {
     std::panic::catch_unwind(|| {
+        // Prefetch first, so that it brings nothing back.
+        drop_prefetch(Some(owner));
         let index = the_index()?;
         let named = journal().cancel_names(owner, false);
         let named: Vec<String> = named.into_iter().collect();
@@ -135,12 +150,22 @@ pub(crate) fn index_remove(owner: &str) -> Option<String> {
     .flatten()
 }
 
-/// As `index_remove`, for every video.
+/// As `index_remove`, for every video. Also without an index, when it could not
+/// be written at start: a full disk must be able to be emptied.
 pub(crate) fn index_clear() -> Option<String> {
     std::panic::catch_unwind(|| {
-        let index = the_index()?;
-        let named: Vec<String> = journal().cancel_names("", true).into_iter().collect();
-        let removed = index.clear(&named);
+        drop_prefetch(None);
+        let removed = match the_index() {
+            Some(index) => {
+                let named: Vec<String> = journal().cancel_names("", true).into_iter().collect();
+                index.clear(&named)
+            }
+            None => {
+                let folder = refused().clone()?;
+                journal().cancel_names("", true);
+                index::empty(&folder)
+            }
+        };
         Some(registry::array(
             removed.iter().map(|name| registry::quoted(name)),
         ))

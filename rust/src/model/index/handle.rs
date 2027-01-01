@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Instant;
 
+use super::loose::lists_videos;
 use super::state::{Entry, FileRec, Inner};
 use super::types::{IndexError, NewFile, PolicyKind, Started};
 use super::{valid_key, valid_name, ACCESS_WRITE_EVERY, MAX_EXACT, MAX_OPS};
@@ -68,6 +69,7 @@ impl Index {
             write_failed: false,
             eviction: None,
             kept: HashSet::new(),
+            videos_are_parts: lists_videos(folder),
             pending: None,
             expired: Vec::new(),
             acting: None,

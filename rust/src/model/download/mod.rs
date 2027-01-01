@@ -23,5 +23,5 @@ pub use totals::save_total;
 
 /// What a player is told where the origin's page would be.
 pub(crate) const ORIGIN_ERROR: &str = "rncv-core: origin answered with an error";
-/// Leftovers of a stopped download. Never the JavaScript proxy's `.part`.
+/// Leftovers of a stopped download.
 const TEMP_SUFFIX: &str = ".core.part";
