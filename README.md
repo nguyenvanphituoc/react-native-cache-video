@@ -5,7 +5,7 @@ Cache video for React Native: HLS and MP4 played through a small server on `127.
 JavaScript on the data path, while **you keep the policy**: what is evicted, what a cache key is, and what
 is logged. There is one engine and **one configuration**.
 
-- [x] Download and read `.m3u8`, `.mp4`, `.m4v` and `.mov` video from cache
+- [x] Download and read `.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` and `.wmv` video from cache
 - [x] Cache policy for video, by number of videos or by bytes, with your own `chooseVictims`
 - [x] Cache policy for HLS — a playlist and its segments are evicted together
 - [x] HLS caching for dynamic URLs (CloudFront-signed and similar), with `signingParams` and declarative `keyRules`
@@ -53,7 +53,8 @@ React.useEffect(() => {
 <Video source={{ uri: cachedVideoUrl }} />;
 ```
 
-`cacheManager.reverseProxyURL(url)` (from `useProxyCacheManager()`) gives the same address directly.
+`cacheManager.reverseProxyURL(url)` (from `useProxyCacheManager()`) gives the proxy address directly; for a video
+file that is already cached, `cacheManager.playableUrlFor(url)` gives the file, as the hook does.
 
 A `config` that is refused starts nothing: no server. `onConfigError` says why.
 
@@ -187,7 +188,7 @@ React.useEffect(() => {
 ```
 
 `config`, `onConfigError` and `children` are the [provider properties](docs/configuration.md#provider-properties).
-The configuration is read once, when the provider mounts.
+The provider applies `config` when it mounts and again, as a whole, when the property changes.
 
 ### 3. Size-bounded eviction for HLS — `maxBytes`
 
@@ -278,7 +279,7 @@ The Rust core calls the origin itself, so your `axios` configuration, intercepto
 >
 ```
 
-Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again; `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
+Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again: only the options you name change, and `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
 **Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too.
 
 ## Documentation

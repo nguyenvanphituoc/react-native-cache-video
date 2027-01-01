@@ -125,12 +125,17 @@ jobs:
         # is one step on purpose: scripts/release/workflow-check.mjs allows
         # exactly one publish step.
         run: |
-          npm publish --access public --loglevel verbose
+          # npm refuses a prerelease (1.0.0-rc.1) without a tag of its own.
+          case "$(node -p "require('./package.json').version")" in
+            *-*) tag=next ;;
+            *) tag=latest ;;
+          esac
+          npm publish --access public --tag "$tag" --loglevel verbose
 
           npm pkg set name=@nguyenvanphituoc/react-native-cache-video
           npm pkg set publishConfig.registry=https://npm.pkg.github.com
           echo "//npm.pkg.github.com/:_authToken=${GH_PACKAGES_TOKEN}" > "$RUNNER_TEMP/github-packages.npmrc"
-          npm publish --ignore-scripts --userconfig "$RUNNER_TEMP/github-packages.npmrc" --registry https://npm.pkg.github.com
+          npm publish --ignore-scripts --tag "$tag" --userconfig "$RUNNER_TEMP/github-packages.npmrc" --registry https://npm.pkg.github.com
 
       - name: Verify what the registry now serves
         if: ${{ !inputs.dry_run }}

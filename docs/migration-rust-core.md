@@ -19,7 +19,8 @@ Then run `pod install` and rebuild the app.
 ## Your cache
 
 A cache written by 0.8.1 is still served: the core reads the old index or the old registry file once, and takes
-in the files no index lists. Nothing is downloaded again. Going back to 0.8.1 after 1.0 has used the folder was
+in the files no index lists. Nothing is downloaded again, unless the app named its files with the removed `urlKeyExtractor`: those names cannot be
+worked out again, so such videos are downloaded once more and the old files leave by the size limit. Going back to 0.8.1 after 1.0 has used the folder was
 not tested.
 
 ## The one configuration
@@ -72,6 +73,28 @@ These are gone from the package:
 | removed helpers: `cacheKey`, `hashFileName`, `getOriginURL`, `reverseProxyPlaylist`, `processPlaylistLine`, `lineByReplacingURI`, `absoluteURL`, `absoluteFilePath`, `pathReplaceLast`, `isMediaUrl`, `byteRangeStr`, `hasUnnamedRange`, `isNull` | the core does this work |
 | removed `CacheManager` members: `enableMemoryCache`, `disableMemoryCache`, `clearMemoryCache`, `setMemoryCacheDelegate`, `memoryCache`, `sessionTask`, `localFileUrl`, `contain`, `existsFile` | `cacheManager.lookup(url)`, `dump()`, `remove(key)`, `clear()` |
 
+Also gone, with nothing to use instead unless a row above says so:
+
+- exports: `AssetKind`, `AssetStatus`, `BridgeServerInterface`, `CACHE_ENTRY_DISCARDED_EVENT`, `CLOSED_RANGE`,
+  `CacheEntry`, `CacheEntryDiscardReason`, `CacheKeyPolicyOptions`, `CallBackHandler`, `FileBucket`,
+  `FileInterface`, `FileSystemManager`, `Generation`, `HLS_CONTENT_TYPE`, `HLS_VIDEO_TYPE`, `HttpServer`,
+  `MemoryCacheDelegate`, `MemoryCacheInterface`, `MemoryCachePolicyInterface`, `MemoryCacheProvider`,
+  `PinCount`, `PreCacheDelegate`, `PreCacheInterface`, `PreCacheProvider`, `PrefetchAwareSessionTask`,
+  `PrefetchDistance`, `PrefetchItem`, `PrefetchItemStatus`, `PrefetchWindow`, `RequestInterface`,
+  `ResponseInterface`, `SECOND_CHANCE_TO_COUNT`, `SIGNAL_NOT_DOWNLOAD_ACTION`, `SegmentTotalLengthRecord`,
+  `SessionTaskInterface`, `SessionTaskOptionsType`, `SimpleSessionProvider`, `TEMP_FILE_SUFFIX`,
+  `VIDEO_EXTENSIONS`, `isMemoryCachePolicyInterface`, `isTempCachePath`, `mergeLargerNumber`,
+  `mergeWithCustomCondition`, `tempCachePathFor`
+- `CacheManager` members: `didEvictHandler`, `fileEncodingFormat`, `getCachedFile` (use `getCachedFileAsync`),
+  `holdIndexed`, `onCachingPlaylistSource`, `registerIndexedFile`, `rustPlayback`
+
+## Network
+
+The core downloads with its own HTTP client, and so do `preCacheFor` and prefetch, which on 0.8.1 used the
+system's. **The system's HTTP proxy is not used**, so on a network that requires one nothing is cached and an
+uncached video plays from the origin, HLS does not play. Certificate pinning set on the app's HTTP client
+(`OkHttpClientFactory`, `NSPinnedDomains`) and App Transport Security rules do not apply to the core.
+
 ## Behaviour that changed
 
 - **`preCacheFor` and `preCacheForList` resolve when the core accepts the address, not when the download ends.**
@@ -80,7 +103,13 @@ These are gone from the package:
 - **The video hook waits at most 2 seconds for the server.** After that it plays the origin address. An MP4,
   M4V or MOV that is not cached yet plays from the origin while the core fetches it; a cached one plays from its
   file.
-- **Addresses.** `.m3u8`, `.mp4`, `.m4v` and `.mov` are cached. Any other address plays from the origin with
+- **`configure` changes only what it names.** 0.8.1 replaced the whole configuration.
+- **`removeCachedVideo` and `clearCache` called before the server is ready** wait for it, up to 10 seconds.
+- **iOS `inactive`** (Control Center, the app switcher, a system dialog) no longer stops the server.
+- **Pre-cached videos not finished when the app goes to the background** are asked for again when it returns.
+- **Addresses that differ after `%23`** are now separate videos; one cached by an earlier version is downloaded
+  again.
+- **Addresses.** `.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` and `.wmv` are cached. Any other address plays from the origin with
   `UNSUPPORTED_URL`.
 - **Without a provider** the hook returns the origin address and `PROVIDER_MISSING` is warned once.
 - **Without the core in the app** the call falls back to the origin with `CORE_MISSING`; rebuild the app.

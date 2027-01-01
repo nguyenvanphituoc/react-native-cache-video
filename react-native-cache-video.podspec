@@ -23,6 +23,11 @@ Pod::Spec.new do |s|
     s.frameworks = "Security", "CoreFoundation"
   end
 
+  # The core reads the size and time of the files it caches.
+  s.resource_bundles = {
+    "react_native_cache_video_privacy" => ["ios/PrivacyInfo.xcprivacy"]
+  }
+
   # RN >= 0.71 always provides this helper; the library is New-Architecture-only.
   install_modules_dependencies(s)
 end

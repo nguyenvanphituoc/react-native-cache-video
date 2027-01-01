@@ -92,7 +92,7 @@ What the video hook does:
 graph TD
     A[Video URL] --> B{a provider above?}
     B -->|No| O[play the origin, warn PROVIDER_MISSING]
-    B -->|Yes| K{.m3u8, .mp4, .m4v or .mov?}
+    B -->|Yes| K{.m3u8, .mp4, .m4v, .mov,<br/>.webm, .avi or .wmv?}
     K -->|No| U[play the origin, UNSUPPORTED_URL]
     K -->|Yes| W[wait for the server, at most 2 s]
     W --> R{server ready?}

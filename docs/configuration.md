@@ -5,6 +5,11 @@ Every option of `CoreConfig`, the typed calls on the cache manager, and the key 
 There is one configuration: one object, `CoreConfig`, given to `<CacheManagerProvider config={...}>` or to
 `cacheManager.configure(config)`.
 
+A `configure` call changes **only the options it names**; every other option stays as it was. A list is replaced
+as a whole, so `[]` empties it, and giving `cache.maxVideos` drops `cache.maxBytes` (and the other way round). A
+handler (`onLog`, `onAccessBatch`, `chooseVictims`) cannot be removed this way: change the provider's `config`,
+which replaces the whole configuration. A refused call leaves the configuration in force.
+
 ```ts
 const config: CoreConfig = {
   cache: {
@@ -46,7 +51,7 @@ const config: CoreConfig = {
 | `logging.onLog` | receives each event; signed query values are hidden | none |
 | `clear.onStart` | empty the cache when the core starts | `false` |
 
-What `cache.maxVideos` counts as a video is a cached `.mp4`, `.m4v` or `.mov` file, or a playlist with its
+What `cache.maxVideos` counts as a video is a cached `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` or `.wmv` file, or a playlist with its
 segments. For HLS, a master playlist and each variant played count as separate entries (a separate audio rendition
 too), and each is evicted by itself: an adaptive video takes two places or more. `cache.maxBytes` does not depend
 on that count.
@@ -64,7 +69,7 @@ Get it with `useProxyCacheManager()`. The typed calls reject with a stable code 
 | `configure(config)` | validates and applies the configuration (`CONFIG_INVALID`, `OPTION_REMOVED`, `CORE_MISSING`, `CORE_INIT_FAILED`) |
 | `lookup(url)` | whether the video is cached, under the key playback gives it: `{ key, cached, path?, bytes? }`. `cached` is about the main file: for HLS the playlist, not every segment. Needs the server running |
 | `playableUrlFor(url)` | what the video hook plays: waits for the server at most 2 seconds; the loopback address of a playlist, the cached file of a video, else the origin address |
-| `reverseProxyURL(url)` | the player address: `.m3u8`, `.mp4`, `.m4v` and `.mov` (fragment dropped, query kept). Anything else is the address itself with an `UNSUPPORTED_URL` warning; a build without the core warns `CORE_MISSING` |
+| `reverseProxyURL(url)` | the player address: `.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` and `.wmv` (fragment dropped, query kept). Anything else is the address itself with an `UNSUPPORTED_URL` warning; a build without the core warns `CORE_MISSING` |
 | `preCacheFor(url)`, `preCacheForList(urls)` | ask the core to download; resolve when it accepts the address, not when the download ends |
 | `getCachedFileAsync(url)` | the path of the cached main file, or `undefined` |
 | `removeCachedVideo(url)` | deletes the video of that address |

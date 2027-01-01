@@ -10,6 +10,13 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **Real phones and the oldest supported systems were not run with 1.0.** Physical Android phones (#48) and the
   oldest supported systems, iOS 15.1 and Android API 24 (#47), were never run with any version, so those cells
   are `not accepted`.
+- **The system's HTTP proxy is not used**, and neither is certificate pinning set on the app's HTTP client or App
+  Transport Security: the core has its own client. Behind a proxy-only network HLS does not play.
+- **A slow origin can leave the first screen blank for long.** With segments arriving slower than they play, one
+  iOS run showed no picture for over 110 s although all had arrived after 41 s. The cause is not known.
+- **Under `cache.maxVideos`, segments and playlists of HLS videos that no index lists are counted only once the
+  video is played** (a cache written by 0.8.1's JavaScript engine). `cache.maxBytes` counts them all.
+- **A query segment cached by 0.8.1 under a name without its query** goes to whichever video asks for it first.
 - **A far seek on a large `.mp4` that is not cached waits** until the download reaches it.
 - **An origin that declares no length** makes a byte range wait for the whole download.
 - **A `200` whose origin sends more bytes than its `Content-Length`** is kept at the declared length.
@@ -31,8 +38,8 @@ Current, verified against the code — not a wish list. What is not measured is 
   does not play offline. Raise `cache.maxVideos`, or bound the cache with `cache.maxBytes`.
 - **After an app restart, removing a video by address** knows its files only from the stored playlists; segments
   of a variant whose playlist was never stored stay until eviction.
-- **A video kept by an earlier version under an address with no extension** is still served, but `lookup` and
-  removal by address answer unsupported.
+- **A video kept by an earlier version under an address with no extension** is not played from the cache: the
+  hook plays the origin, and `lookup` and removal by address answer unsupported.
 
 ## Known bugs
 
