@@ -87,7 +87,7 @@ flowchart LR
     K2["Cache key generation"]
     K3["Sliding-window prefetch"]
     K4["Log ring + count of lost events"]
-    K5["Origin client and private-host guard"]
+    K5["Origin policy and private-host guard;<br/>requests made by the app's network stack"]
   end
 
   subgraph see["Developer observes"]
@@ -188,7 +188,7 @@ Signed addresses (a query with `signature`, `token`, ...) are hidden from the lo
 ## 8. Building Rust and how native code detects it
 
 Detection depends on whether the files are in the right place at build time. The npm package **contains**
-the prebuilt output (`rust/dist/android/jniLibs`, `rust/dist/android/verifier.jar`, `rust/dist/ios`), so
+the prebuilt output (`rust/dist/android/jniLibs`, `rust/dist/ios`), so
 users do not need to install Rust.
 
 ```mermaid
@@ -205,7 +205,7 @@ flowchart TD
   end
 
   subgraph android["Android"]
-    A1["cdylib .so, 4 ABIs<br/>rust/dist/android/jniLibs<br/>+ verifier.jar"]
+    A1["cdylib .so, 4 ABIs<br/>rust/dist/android/jniLibs"]
     A2["android/build.gradle<br/>jniLibs.srcDir packs the .so into the APK"]
     A3["At run time: RustCore.kt<br/>System.loadLibrary('rncv_core')"]
     A4["Matches the JNI names (rust/src/ffi/android/)<br/>Java_com_cachevideo_RustCore_*"]
