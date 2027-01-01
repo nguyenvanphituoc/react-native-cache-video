@@ -19,6 +19,10 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **iOS: the private-origin check is of the name, not of the connection.** The core looks the name up before a
   request and `NSURLSession` looks it up again, so a name that answers differently the second time (DNS
   rebinding) is not caught. Behind a proxy, on both platforms, the proxy's look-up decides.
+- **Android: with a system HTTP proxy, the player's requests to `127.0.0.1` can go to the proxy** and never reach
+  the local server (seen on an Android 16 emulator with a global proxy and no bypass list). Add `127.0.0.1` to the
+  proxy's bypass list, or have your `OkHttpClientFactory` set a `ProxySelector` that answers `Proxy.NO_PROXY`
+  for it.
 - **At most 16 requests wait at once for a player that does not read.** A further one fails, and can be
   asked again.
 - **A slow origin can leave the first screen blank for long.** With segments arriving slower than they play, one
