@@ -6,6 +6,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "androidStatusBar": {
+      "barStyle": "dark-content"
+    },
     "ios": {
       "bundleIdentifier": "com.cachevideo.expoexample",
       "supportsTablet": true

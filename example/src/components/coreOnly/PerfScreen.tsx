@@ -2,7 +2,6 @@ import * as React from 'react';
 import { SafeAreaView, Text } from 'react-native';
 import {
   CacheManagerProvider,
-  LFUPolicy,
   getServerState,
   useProxyCacheManager,
 } from 'react-native-cache-video';
@@ -21,6 +20,14 @@ import { styles } from './styles';
 const PERF_RUNS = 3;
 // The JavaScript thread of a `perf` run is blocked this long of every 100 ms.
 const PERF_BUSY_MS = 80;
+// room for every video, on a test origin that is on this device
+const CONFIG = {
+  cache: { maxVideos: 20 },
+  // the whole video, so the time is that of every segment
+  prefetch: { segmentCount: 100 },
+  origin: { allowPrivateHosts: ['127.0.0.1'] },
+  logging: { level: 'info' as const },
+};
 
 function PerfScenario({ run }: { run: CoreOnlyRun }) {
   const { cacheManager } = useProxyCacheManager();
@@ -50,16 +57,12 @@ function PerfScenario({ run }: { run: CoreOnlyRun }) {
       return;
     }
     started.current = true;
-    const core = run.engine === 'core';
-    const empty = () =>
-      core
-        ? cacheManager.clear().then(() => undefined)
-        : cacheManager.clearCache();
+    const empty = () => cacheManager.clear();
     const go = async () => {
       await waitFor(() => getServerState().status === 'ready');
       await report({
         step: 'perf-start',
-        engine: run.engine,
+        engine: 'core',
         busy: run.busy ? 1 : 0,
         state: getServerState().status,
       });
@@ -72,7 +75,6 @@ function PerfScenario({ run }: { run: CoreOnlyRun }) {
         .map((entry) => entry.trim())
         .filter((entry) => entry !== '' && !entry.startsWith('#'));
       const segments = segmentNames.length;
-      const segmentUrls = segmentNames.map((name) => `${ORIGIN}/ts/${name}`);
       for (let round = 0; round < PERF_RUNS; round += 1) {
         setLine(`ttfb ${round}`);
         await empty();
@@ -89,52 +91,26 @@ function PerfScenario({ run }: { run: CoreOnlyRun }) {
         await empty();
         await sleep(300);
         const since = Date.now();
-        // the segments that are written, and when the last one was
-        let written = segments;
-        let doneAt = 0;
-        let calledMs = 0;
-        if (core) {
-          await cacheManager.prefetch([`${ORIGIN}/ts/index.m3u8`]);
-          calledMs = Date.now() - since;
-          const limit = Date.now() + 60000;
-          // the playlist and every segment are in the index
-          const key = (await cacheManager.explainKey(`${ORIGIN}/ts/index.m3u8`))
-            .key;
-          while (Date.now() < limit) {
-            const listed = await cacheManager.dump();
-            if (
-              listed.some((e) => isKey(e.key, key) && e.files >= segments + 1)
-            ) {
-              break;
-            }
-            await sleep(5);
+        await cacheManager.prefetch([`${ORIGIN}/ts/index.m3u8`]);
+        const calledMs = Date.now() - since;
+        const limit = Date.now() + 60000;
+        // the playlist and every segment are in the index
+        const key = (await cacheManager.explainKey(`${ORIGIN}/ts/index.m3u8`))
+          .key;
+        while (Date.now() < limit) {
+          const listed = await cacheManager.dump();
+          if (
+            listed.some((e) => isKey(e.key, key) && e.files >= segments + 1)
+          ) {
+            break;
           }
-          doneAt = Date.now();
-        } else {
-          await cacheManager.preCacheFor(`${ORIGIN}/ts/index.m3u8`);
-          calledMs = Date.now() - since;
-          // the call may return before the files are written, and it caches
-          // the first segments only: count the files that exist and take the
-          // time of the last one that appeared
-          written = 0;
-          doneAt = Date.now();
-          const limit = Date.now() + 10000;
-          while (Date.now() < limit && Date.now() - doneAt < 400) {
-            const found = await Promise.all(
-              segmentUrls.map((url) => cacheManager.getCachedFileAsync(url))
-            );
-            const now = found.filter((path) => path !== undefined).length;
-            if (now !== written) {
-              written = now;
-              doneAt = Date.now();
-            }
-            await sleep(5);
-          }
+          await sleep(5);
         }
+        const doneAt = Date.now();
         await report({
           step: 'perf-prefetch',
           ms: doneAt - since,
-          segments: written,
+          segments,
           listed: segments,
           calledMs,
         });
@@ -147,25 +123,15 @@ function PerfScenario({ run }: { run: CoreOnlyRun }) {
   }, [cacheManager, run]);
 
   return (
-    <Text style={styles.label}>{`perf ${run.engine} ${
+    <Text style={styles.label}>{`perf ${
       run.busy ? 'busy' : 'idle'
     }: ${line}`}</Text>
   );
 }
 
 export function PerfScreen({ run }: { run: CoreOnlyRun }) {
-  // the JavaScript proxy caches HLS only with a policy: room for every video
-  const [policy] = React.useState(() => new LFUPolicy(20));
-  const core = run.engine === 'core';
   return (
-    <CacheManagerProvider
-      config={
-        core
-          ? { cache: { maxVideos: 20 }, logging: { level: 'info' } }
-          : { legacyJsProxy: true }
-      }
-      cachePolicy={core ? undefined : policy}
-    >
+    <CacheManagerProvider config={CONFIG}>
       <SafeAreaView style={styles.screen}>
         <PerfScenario run={run} />
       </SafeAreaView>

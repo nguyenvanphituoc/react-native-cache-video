@@ -31,18 +31,27 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 
 const PORT = 50123;
 
-const startMock = NativeProxyMock.start as jest.Mock;
+const rustServe = NativeProxyMock.rustServe as jest.Mock;
 
 // flush pending microtasks so in-flight promise chains settle
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-// one-shot native rejection that never crashes fire-and-forget callers
-const rejectOnce = () =>
-  startMock.mockImplementationOnce(() => {
-    const rejection = Promise.reject(new Error('EADDRINUSE'));
-    rejection.catch(() => {});
-    return rejection;
-  });
+// one-shot native rejection
+const taken = () => Promise.reject(new Error('EADDRINUSE'));
+
+// every attempt of one start is refused
+const rejectStart = () =>
+  rustServe
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken);
+
+// the state after a start that failed
+const FAILED = {
+  status: 'failed',
+  port: null,
+  error: { code: 'CORE_INIT_FAILED', message: 'EADDRINUSE' },
+};
 
 describe('issue #6: late subscriber receives readiness', () => {
   let manager: CacheManager;
@@ -50,12 +59,14 @@ describe('issue #6: late subscriber receives readiness', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    manager = new CacheManager('issue-6-test', true);
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
   });
+
+  afterEach(() => manager.disableBridgeServer());
 
   it('REPRO (TS-INV-01): server ready on port P BEFORE subscription → cb delivers {ready, P} immediately', async () => {
     // Given the server reached ready on port P before component X mounted
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     // When X subscribes via subscribeServerState (the issue-6 late mount)
@@ -69,7 +80,6 @@ describe('issue #6: late subscriber receives readiness', () => {
   });
 
   it('QUERY (TS-INV-02): getServerState() returns {ready, P} at any time after ready', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     // "at any time" — repeated synchronous queries keep answering the truth
@@ -82,7 +92,6 @@ describe('issue #6: late subscriber receives readiness', () => {
     // listener attached BEFORE the start — the pattern both example apps use
     const recorder = recordEvents(HLS_CACHING_RESTART);
 
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     expect(recorder.events).toEqual([PORT]);
@@ -91,15 +100,13 @@ describe('issue #6: late subscriber receives readiness', () => {
 
   it('MERGED retry path (TS-ERR-PORT_BIND_FAILED): first bind rejects → late subscriber observes ready with the SECOND (fresh) port', async () => {
     // Given the first bind attempt failed and the server became ready on a
-    // fresh port (bounded retry, TASK-006)
-    rejectOnce().mockImplementationOnce((port: number) =>
-      Promise.resolve(port)
-    );
+    // fresh port (bounded retry)
+    rustServe.mockImplementationOnce(taken);
     const legacyRecorder = recordEvents(HLS_CACHING_RESTART);
 
     await manager.enableBridgeServer(PORT);
 
-    const freshPort = startMock.mock.calls[1][0] as number;
+    const freshPort = rustServe.mock.calls[1][0] as number;
     expect(freshPort).not.toBe(PORT);
 
     // When a component subscribes after the fact
@@ -116,7 +123,7 @@ describe('issue #6: late subscriber receives readiness', () => {
   });
 
   it('MERGED exhaustion (UC-StartCacheServer TS-INV-03): 3 rejections → subscriber observes failed, never an eternal starting', async () => {
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
     const seen: ServerState[] = [];
     subscribeServerState((state) => seen.push(state));
 
@@ -126,12 +133,12 @@ describe('issue #6: late subscriber receives readiness', () => {
 
     // terminal state is observed as failed — the subscriber is not left
     // hanging on 'starting'
-    expect(seen[seen.length - 1]).toEqual({ status: 'failed', port: null });
-    expect(getServerState()).toEqual({ status: 'failed', port: null });
+    expect(seen[seen.length - 1]).toEqual(FAILED);
+    expect(getServerState()).toEqual(FAILED);
     // a late subscriber ALSO learns the failure immediately
     const lateCb = jest.fn();
     subscribeServerState(lateCb);
-    expect(lateCb).toHaveBeenCalledWith({ status: 'failed', port: null });
+    expect(lateCb).toHaveBeenCalledWith(FAILED);
   });
 
   it('MERGED churn (UC-StartCacheServer TS-INV-04): enable→disable→enable — query and subscribers reflect only the LAST cycle', async () => {
@@ -139,7 +146,7 @@ describe('issue #6: late subscriber receives readiness', () => {
     // cycle 2 starts and confirms — exactly what the provider effects do on a
     // double-invoked mount effect
     let resolveFirst: (port: number) => void = () => {};
-    startMock.mockImplementationOnce(
+    rustServe.mockImplementationOnce(
       () => new Promise((resolve) => (resolveFirst = resolve))
     );
 
@@ -150,7 +157,6 @@ describe('issue #6: late subscriber receives readiness', () => {
     await flush();
     manager.disableBridgeServer(); // cleanup cancels cycle 1
 
-    NativeProxyMock.__setStartResult(50002);
     await manager.enableBridgeServer(50002); // cycle 2 confirms
 
     // the cancelled cycle's stale success settles late — must not publish

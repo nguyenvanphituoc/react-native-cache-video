@@ -9,15 +9,11 @@ import {
 
 const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 beforeEach(() => {
   jest.useFakeTimers({ doNotFake: ['Date', 'setImmediate', 'nextTick'] });
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
 });
 
@@ -119,11 +115,9 @@ describe('REQ-21: typed calls', () => {
 
   it('21.1 dump, remove and clear see what the index lists', async () => {
     const manager = await withIndexed();
-    await manager.registerIndexedFile(
-      'https://cdn.example.com/aaa.m3u8',
-      manager.cacheFolder + FILE,
-      10
-    );
+    // what the core lists as it writes
+    const list = () => mock.rustIndexRegister(FILE, `10\t\t${FILE}\n`);
+    await list();
     const listed = await manager.dump();
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ size: 10, files: 1, loose: false });
@@ -138,11 +132,7 @@ describe('REQ-21: typed calls', () => {
       manager.cacheFolder + FILE,
       'x'.repeat(10)
     );
-    await manager.registerIndexedFile(
-      'https://cdn.example.com/aaa.m3u8',
-      manager.cacheFolder + FILE,
-      10
-    );
+    await list();
     expect(await manager.clear()).toBe(1);
     expect(await manager.dump()).toEqual([]);
     manager.disableBridgeServer();
@@ -216,10 +206,9 @@ describe('REQ-21: typed calls', () => {
     }
   );
 
-  it('21.4 after configure with the legacy engine they are rejected too', async () => {
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  it('21.4 after a refused configure they are rejected too', async () => {
     const manager = newManager();
-    await manager.configure({ legacyJsProxy: true });
+    await rejection(manager.configure({ legacyJsProxy: true } as any));
 
     expect((await rejection(manager.dump())).code).toBe('NOT_CONFIGURED');
   });

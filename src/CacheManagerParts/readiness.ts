@@ -1,4 +1,6 @@
+import { forgetFiles } from './knownFiles';
 import { clearDeliveredNotices } from './notices';
+import { resetServing } from './serverShare';
 
 // UC-StartCacheServer S1 — the single server-lifecycle truth. `port` is
 // non-null iff status === 'ready' (native start confirmed the bind).
@@ -56,6 +58,8 @@ export function subscribeServerState(cb: ServerStateSubscriber): () => void {
 // Deliberately NOT re-exported from src/index.tsx (not public surface).
 export function __resetServerStateForTests(): void {
   clearDeliveredNotices();
+  forgetFiles();
+  resetServing();
   serverStateSubscribers.clear();
   currentServerState = { status: 'idle', port: null };
 }

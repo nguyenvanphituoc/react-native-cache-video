@@ -1,84 +1,152 @@
-# Migrating to the Rust core as the default engine
+# Upgrading from 0.8.1 to 1.0
 
-The Rust core is the default engine of `configure`. An app that calls `cacheManager.configure(config)` or
-passes `config` to `<CacheManagerProvider>` is served by the core; the JavaScript proxy is kept only behind
-`legacyJsProxy: true`, which is deprecated and goes in a later version.
+1.0 has one engine and one configuration. The Rust core downloads, saves and serves every video; JavaScript
+only configures it and asks it questions. The JavaScript proxy, its storage, cache policies and prefetch, and
+the two older native servers are gone, so **there is no engine to switch back to**. This is a breaking release.
 
-## Read this first: the provider default
+## Staying on 0.8.1
 
-**A provider with no `config` runs the Rust core.** Since round 2 of this change the default of
-`<CacheManagerProvider>` is flipped: with no `config` and no `rustPlayback` prop it runs `configure({})`. An app
-that must stay on the JavaScript proxy for now passes `config={{ legacyJsProxy: true }}`. An explicit
-`rustPlayback` (true or false) keeps its older behaviour. To set the core up, pass `config`:
+If you cannot move yet, pin the old version, exactly, and commit the lock file:
 
-```tsx
-<CacheManagerProvider config={{ cache: { maxVideos: 20 } }} onConfigError={(error) => console.warn(error.code)}>
+```sh
+npm install --save-exact react-native-cache-video@0.8.1
+# or
+yarn add --exact react-native-cache-video@0.8.1
 ```
 
-A refused `config` starts nothing: no server, and no fallback to the JavaScript proxy. `onConfigError` is told
-why (`CONFIG_INVALID`, `OPTION_REMOVED`, `CORE_MISSING`, `CORE_INIT_FAILED`, `ENGINE_CONFLICT`).
+Then run `pod install` and rebuild the app.
+
+## Your cache
+
+A cache written by 0.8.1 is still served: the core reads the old index or the old registry file once, and takes
+in the files no index lists. Nothing is downloaded again, unless the app named its files with the removed `urlKeyExtractor`: those names cannot be
+worked out again, so such videos are downloaded once more and the old files leave by the size limit. Going back to 0.8.1 after 1.0 has used the folder was
+not tested.
+
+## The one configuration
+
+**The Rust core is the default engine**, and the only one: a provider with no `config` runs the Rust core.
+`cache.protect` lists keys that are never evicted.
+
+Everything is set by one object, `CoreConfig`, given to `<CacheManagerProvider config={...}>` or to
+`cacheManager.configure(config)`. A provider with no `config` runs the core with its defaults.
+
+```tsx
+<CacheManagerProvider
+  config={{ cache: { maxVideos: 20 } }}
+  onConfigError={(error) => console.warn(error.code, error.field)}
+>
+```
+
+A refused configuration starts nothing. `onConfigError` is told why (`CONFIG_INVALID`, `OPTION_REMOVED`,
+`CORE_MISSING`, `CORE_INIT_FAILED`); without the handler a warning is logged. Every option is in
+[`configuration.md`](configuration.md).
 
 ## Removed options and their replacements
 
-Passing one of these to `configure` or `config` is refused with the error code `OPTION_REMOVED` (the field names
-the option). `legacyJsProxy: true` accepts them as before.
+Any value but `undefined` (also `false` or `null`) is refused with `OPTION_REMOVED`, and the error names it.
 
-| Removed option | Replacement |
+| Removed from `config` | Replacement |
 |---|---|
-| `delegate` (a `MemoryCacheDelegate`) | `cache.chooseVictims(candidates, request)` picks what to drop; the core's log events `eviction` and `policy_fallback` (`logging.onLog`) tell what was dropped |
-| `urlKeyExtractor` | `keyRules`: `dropParams`, `keepParams`, `dropHost`, `keepHost`, `replacePathPart`. `cacheManager.explainKey(url)` shows the key and the rule that shaped it |
+| `legacyJsProxy` | nothing: the Rust core is the only engine |
+| `delegate` | `cache.chooseVictims(candidates, request)` picks what to drop; the `eviction` and `policy_fallback` events of `logging.onLog` tell what was dropped |
+| `urlKeyExtractor` | `keyRules` and `signingParams`; `cacheManager.explainKey(url)` shows the key and the rule that shaped it |
 | `onAccess` | `cache.onAccessBatch(batch)`: counts of reads, delivered in batches |
 | `onEvict` | the `eviction` event of `logging.onLog`, with `level: 'info'` |
-| `FreePolicy`, `LFUPolicy`, `LFUSizePolicy` as `cachePolicy` | `cache.maxVideos` or `cache.maxBytes` (not both), and `chooseVictims` for your own order. On `<CacheManagerProvider>` with no `config`, the three are mapped for you: `LFUPolicy(n)` to `maxVideos: n`, `LFUSizePolicy(mb)` to `maxBytes`, `FreePolicy` to no limit (one log line says so) |
-| a custom `cachePolicy` class | `cache.maxVideos` or `cache.maxBytes` with `chooseVictims`; the provider refuses the class with `OPTION_REMOVED` (field `cachePolicy`) and starts nothing |
-| `HttpProxy`, `CacheVideoHttpProxy` (exports of the raw native module) | `CacheManagerProvider`, `useProxyCacheManager()` and `useAsyncCache()`; `BridgeServer` is still exported |
 
-`cache.protect` is a list of keys, as `dump()` lists them, that the core never evicts: not offered to
-`chooseVictims`, not deleted by its reply, not deleted by the built-in policy. A key that is not cached is
-ignored; when every cached video is protected nothing is evicted and the log says `eviction_all_protected`; at most
-10000 keys; a later `configure` replaces the list. A video just read or added, or in use, is also never offered to
-the policy (the request lists them under `protected`).
+| Removed from `<CacheManagerProvider>` | Replacement |
+|---|---|
+| `cachePolicy` | `config.cache.maxVideos` or `config.cache.maxBytes` (not both), with `chooseVictims` for your own order |
+| `rustPlayback` | nothing: drop the property |
+| `devMode` | `config.logging.level` and `config.logging.onLog` |
 
-## The configuration
+## Removed exports and members
 
-```ts
-const config: CoreConfig = {
-  cache: { maxVideos: 2, chooseVictims, onAccessBatch, protect: [] },
-  prefetch: { window: 3, concurrency: 1, runInBackground: true },
-  keyRules: [{ rule: 'dropParams', params: ['token'] }],
-  logging: { level: 'info', ringSize: 256, evictionTimeoutMs: 2000, onLog },
-  clear: { onStart: false },
-};
-```
+These are gone from the package:
 
-`prefetch.concurrency` counts videos; the files of one video are fetched up to four at a time.
+| Removed | Use instead |
+|---|---|
+| `FreePolicy`, `LFUPolicy`, `LFUSizePolicy`, the memory cache provider and its guard | `config.cache` |
+| `BridgeServer`, the session, file system and HTTP classes, the raw native module | `CacheManagerProvider`, `useProxyCacheManager()`, `useAsyncCache()` |
+| `keyFor`, `filePathFor`, `normalizeCacheKey`, `setDefaultCacheKeyPolicy`, `getDefaultCacheKeyPolicy`, `DEFAULT_DENYLIST_PARAMS` (removed) | `cacheManager.explainKey(url)`, `cacheManager.lookup(url)`, `config.signingParams` |
+| the pre-cache provider and the JavaScript prefetch window (removed) | `usePrefetch`, `cacheManager.preCacheFor`, `cacheManager.setActiveWindow` |
+| removed helpers: `cacheKey`, `hashFileName`, `getOriginURL`, `reverseProxyPlaylist`, `processPlaylistLine`, `lineByReplacingURI`, `absoluteURL`, `absoluteFilePath`, `pathReplaceLast`, `isMediaUrl`, `byteRangeStr`, `hasUnnamedRange`, `isNull` | the core does this work |
+| removed `CacheManager` members: `enableMemoryCache`, `disableMemoryCache`, `clearMemoryCache`, `setMemoryCacheDelegate`, `memoryCache`, `sessionTask`, `localFileUrl`, `contain`, `existsFile` | `cacheManager.lookup(url)`, `dump()`, `remove(key)`, `clear()` |
 
-`chooseVictims` gets the candidates (the one used longest ago first) and the whole request, and returns the keys
-to drop, or a promise of them. It runs inside the poll that JavaScript makes every 500 ms. If JavaScript does
-not answer within `logging.evictionTimeoutMs` (default 2000 ms) because it is busy, the core applies its
-built-in policy and logs `policy_fallback`: the limit holds while JavaScript is busy.
+Also gone, with nothing to use instead unless a row above says so:
 
-## Typed calls
+- exports: `AssetKind`, `AssetStatus`, `BridgeServerInterface`, `CACHE_ENTRY_DISCARDED_EVENT`, `CLOSED_RANGE`,
+  `CacheEntry`, `CacheEntryDiscardReason`, `CacheKeyPolicyOptions`, `CallBackHandler`, `FileBucket`,
+  `FileInterface`, `FileSystemManager`, `Generation`, `HLS_CONTENT_TYPE`, `HLS_VIDEO_TYPE`, `HttpServer`,
+  `MemoryCacheDelegate`, `MemoryCacheInterface`, `MemoryCachePolicyInterface`, `MemoryCacheProvider`,
+  `PinCount`, `PreCacheDelegate`, `PreCacheInterface`, `PreCacheProvider`, `PrefetchAwareSessionTask`,
+  `PrefetchDistance`, `PrefetchItem`, `PrefetchItemStatus`, `PrefetchWindow`, `RequestInterface`,
+  `ResponseInterface`, `SECOND_CHANCE_TO_COUNT`, `SIGNAL_NOT_DOWNLOAD_ACTION`, `SegmentTotalLengthRecord`,
+  `SessionTaskInterface`, `SessionTaskOptionsType`, `SimpleSessionProvider`, `TEMP_FILE_SUFFIX`,
+  `VIDEO_EXTENSIONS`, `isMemoryCachePolicyInterface`, `isTempCachePath`, `mergeLargerNumber`,
+  `mergeWithCustomCondition`, `tempCachePathFor`
+- `CacheManager` members: `didEvictHandler`, `fileEncodingFormat`, `getCachedFile` (use `getCachedFileAsync`),
+  `holdIndexed`, `onCachingPlaylistSource`, `registerIndexedFile`, `rustPlayback`
 
-`cacheManager.prefetch(urls)`, `clear()`, `remove(key)`, `dump()`, `status()` and `explainKey(url)` reject with a
-stable code (`NOT_CONFIGURED`, `INVALID_ARGUMENT`, `CORE_REFUSED`) and never crash the app on a wrong value.
-`remove(key)` takes the key as `dump()` lists it, and `explainKey(url).key` is spelled the same way.
-`reverseProxyURL(url)` gives a core address to an HLS playlist and, with the core, to an `.mp4` or `.m4v`
-address (the fragment dropped, the query kept), so a player reaches the core's MP4 path; any other address stays
-`UNSUPPORTED_URL`. `cacheManager.reportAppState('active' | 'background')` tells the core the state of the app (the
-provider calls it at each change).
+## Network
+
+The core downloads with its own HTTP client, and so do `preCacheFor` and prefetch, which on 0.8.1 used the
+system's. **The system's HTTP proxy is not used**, so on a network that requires one nothing is cached and an
+uncached video plays from the origin, HLS does not play. Certificate pinning set on the app's HTTP client
+(`OkHttpClientFactory`, `NSPinnedDomains`) and App Transport Security rules do not apply to the core.
+
+## Behaviour that changed
+
+- **`preCacheFor` and `preCacheForList` resolve when the core accepts the address, not when the download ends.**
+  A `getCachedFileAsync` straight after them can still answer `undefined`. Ask again, or use `lookup(url)`,
+  until the file is there. An address given before the server is ready is kept and sent when it starts.
+- **The video hook waits at most 2 seconds for the server.** After that it plays the origin address. An MP4,
+  M4V or MOV that is not cached yet plays from the origin while the core fetches it; a cached one plays from its
+  file.
+- **`configure` changes only what it names.** 0.8.1 replaced the whole configuration.
+- **`removeCachedVideo` and `clearCache` called before the server is ready** wait for it, up to 10 seconds.
+- **iOS `inactive`** (Control Center, the app switcher, a system dialog) no longer stops the server.
+- **Pre-cached videos not finished when the app goes to the background** are asked for again when it returns.
+- **Addresses that differ after `%23`** are now separate videos; one cached by an earlier version is downloaded
+  again.
+- **Addresses.** `.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` and `.wmv` are cached. Any other address plays from the origin with
+  `UNSUPPORTED_URL`.
+- **Without a provider** the hook returns the origin address and `PROVIDER_MISSING` is warned once.
+- **Without the core in the app** the call falls back to the origin with `CORE_MISSING`; rebuild the app.
+- **Private hosts** are refused unless you list the exact host in `origin.allowPrivateHosts`.
+- **Cache status events** are `MISS` and `STALE-FALLBACK`. No `HIT` is emitted; ask `lookup(url)`. The event's
+  `key` has neither the `react-native-cache-video-` prefix nor the file extension that `explainKey(url).key` and
+  `lookup(url).key` have. Code that matched events with `keyFor` (removed) uses one of those and cuts both off:
+  `key.slice(KEY_PREFIX.length + 1).split('.')[0] === event.key`.
+- **Prefetch keeps `prefetch.window` videos of the window it is sent** (3 by default), the nearest first. A hook
+  window of 2 ahead and 1 behind is 4 videos, so the farthest one is left out unless you raise
+  `prefetch.window`.
+- **Three segments of each HLS video** are prefetched unless `prefetch.segmentCount` says otherwise.
+
+## What is new
+
+`prefetch.segmentCount`, `signingParams`, `origin.allowPrivateHosts`, `cacheManager.lookup(url)`,
+`cacheManager.playableUrlFor(url)` and `.mov`.
+
+## The core's layout
+
+For contributors: the core is one Rust crate, and every file but `lib.rs` is in one of four folders.
+
+| Folder | Holds | May use |
+|---|---|---|
+| `rust/src/model` | downloads, index, prefetch, keys, origin client and guard | itself |
+| `rust/src/view` | the HTTP answers, playlists and the JSON handed to the app | the model |
+| `rust/src/controller` | request handling and the calls from the app | model and view |
+| `rust/src/ffi` | the C interface (iOS) and JNI (Android) | the controllers |
+
+`node scripts/lint/rust-mvc.mjs` fails on a dependency that points the other way.
 
 ## What is not measured
 
-- Nothing is measured on a real phone; every figure is of an iOS simulator or an Android emulator on one Mac,
-  and `docs/baseline/rust-only-perf.md` says so.
+- Nothing is measured on a real phone; figures are of an iOS simulator or an Android emulator on one Mac.
 - The oldest supported iOS and Android systems are not run: no virtual device of them is installed.
-- The first seek on a large MP4 that is not cached waits for the whole download (the core buffers it up to the
-  file limit). This was not measured on a device.
 - The prefetch of a master playlist follows only its first variant, so a separate audio rendition is not cached
   by prefetch.
-- Key rules do not apply to a name a playlist taught the core (a relative line with a query).
-- `reportAppState` reaches the core, but the provider still stops the server when the app goes to the background,
-  so `prefetch.runInBackground` has no effect there; the state is sent again when the server is back.
-- The cells of `docs/baseline/rust-only-matrix.md` that could not be run are `not accepted` there, with the
-  reason. No gain in speed or memory is claimed anywhere in this guide.
+- A far seek on a large MP4 that is not cached waits until the download reaches it.
+- `prefetch.runInBackground` has no effect: the provider stops the server when the app goes to the background.
+- No gain in speed or memory on a device is claimed anywhere in this guide.

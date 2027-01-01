@@ -6,14 +6,10 @@ import { PORT, newManager, rejection } from '../__mock__/core-config-helpers';
 
 const { __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 beforeEach(() => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
 });
@@ -95,20 +91,6 @@ describe('origin.headers', () => {
     expect(error.code).toBe('CONFIG_INVALID');
     expect(error.field).toBe(field);
     expect(mock.rustOriginHeaders).not.toHaveBeenCalled();
-  });
-
-  it('is refused with legacyJsProxy, which would not send it', async () => {
-    const manager = newManager();
-
-    const error = await rejection(
-      manager.configure({
-        legacyJsProxy: true,
-        origin: { headers: RULES },
-      } as any)
-    );
-
-    expect(error.code).toBe('CONFIG_INVALID');
-    expect(error.field).toBe('origin');
   });
 
   it("shows the core's refusal with its field", async () => {

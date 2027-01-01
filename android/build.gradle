@@ -60,10 +60,6 @@ android {
     jvmTarget = "17"
   }
 
-  testOptions {
-    unitTests.returnDefaultValues = true
-  }
-
   sourceSets {
     main {
       java.srcDirs += ["${project.buildDir}/generated/source/codegen/java"]
@@ -77,16 +73,11 @@ repositories {
 }
 
 dependencies {
-  implementation "com.facebook.react:react-android"
-  implementation "org.nanohttpd:nanohttpd:2.3.1"
-
-  testImplementation "junit:junit:4.13.2"
-  testImplementation "org.json:json:20231013"
-}
+  implementation "com.facebook.react:react-android"}
 
 // The Rust core is packaged only when `scripts/rust/build.sh android` has run
 // (the published package holds it). Without it the library still builds and
-// `rustStart` rejects.
+// `rustServe` rejects.
 def rustDist = file("../rust/dist/android")
 android.sourceSets.main.jniLibs.srcDir(new File(rustDist, "jniLibs"))
 // Merge the native libraries in full each time. Both host apps share this

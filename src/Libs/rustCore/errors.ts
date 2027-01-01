@@ -30,6 +30,15 @@ export function coreError(
   return error;
 }
 
+/** OPTION_REMOVED for the option or provider property `name`, written `where`. */
+export function removedOption(name: string, where: string): CoreError {
+  return coreError(
+    'OPTION_REMOVED',
+    `${where} was removed: the Rust core is the only engine. See ${MIGRATION_GUIDE} for the replacement.`,
+    { field: name, migration: MIGRATION_GUIDE }
+  );
+}
+
 /** What a native rejection or a missing method says, with its own code. */
 export function fromNative(error: unknown): CoreError {
   const failure = error as { code?: unknown; message?: unknown } | null;

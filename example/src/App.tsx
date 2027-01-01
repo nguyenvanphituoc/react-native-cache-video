@@ -6,11 +6,12 @@ import {
   type CoreOnlyRun,
 } from './components/CoreOnlyPanel';
 import { compareRequested, type CompareRun } from './components/Compare';
-import { Demo } from './Demo';
+import { Demo, ListDemo } from './Demo';
 import { BadValuesRun } from './runs/BadValuesRun';
 import { CompareRunScreen } from './runs/CompareRun';
 import { IndexRunScreen, indexRun, type IndexArgs } from './runs/IndexRun';
 import { ReleaseRun, releaseRun, type Run } from './runs/ReleaseRun';
+import { demoValue } from './runs/common';
 
 type Mode =
   | { kind: 'bad-values' }
@@ -18,7 +19,8 @@ type Mode =
   | { kind: 'compare'; run: CompareRun }
   | { kind: 'index'; args: IndexArgs }
   | { kind: 'release'; run: Run }
-  | { kind: 'demo' };
+  // `screen` is 'list' or 'local-list'; `source` names the video of the first
+  | { kind: 'demo'; screen?: string; source?: string };
 
 async function modeRequested(): Promise<Mode> {
   if (await badValuesRequested()) {
@@ -37,7 +39,14 @@ async function modeRequested(): Promise<Mode> {
     return { kind: 'index', args: index };
   }
   const run = await releaseRun();
-  return run ? { kind: 'release', run } : { kind: 'demo' };
+  if (run) {
+    return { kind: 'release', run };
+  }
+  return {
+    kind: 'demo',
+    screen: await demoValue('screen'),
+    source: await demoValue('source'),
+  };
 }
 
 export default function App() {
@@ -60,9 +69,11 @@ export default function App() {
   if (mode.kind === 'index') {
     return <IndexRunScreen args={mode.args} />;
   }
-  return mode.kind === 'release' ? (
-    <ReleaseRun core={mode.run.core} />
-  ) : (
-    <Demo />
-  );
+  if (mode.kind === 'release') {
+    return <ReleaseRun core={mode.run.core} />;
+  }
+  if (mode.screen === 'list' || mode.screen === 'local-list') {
+    return <ListDemo local={mode.screen === 'local-list'} />;
+  }
+  return <Demo sourceId={mode.source} />;
 }

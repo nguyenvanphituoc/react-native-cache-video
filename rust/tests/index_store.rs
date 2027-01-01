@@ -143,6 +143,36 @@ fn a_part_of_a_stopped_download_is_removed_and_not_listed() {
     assert_eq!(status["files"], 1);
 }
 
+#[test]
+fn a_truncated_journal_drops_only_its_unreadable_tail() {
+    let folder = Folder::new();
+    let started = start(&folder);
+    // Past the size at which the whole index is no longer written each time.
+    for number in 0..80 {
+        add(&folder, &started.index, &format!("v{number}"), 3);
+    }
+    // the process is killed now: no drop, no flush
+    std::mem::forget(started);
+    let journal = folder.0.join("rncv-core-index.journal");
+    let text = std::fs::read_to_string(&journal).expect("changes in the journal");
+    // cut in the middle of the last line
+    std::fs::write(&journal, &text[..text.len() - 10]).unwrap();
+
+    let again = start(&folder);
+
+    assert!(again.notices.is_empty(), "the index is not damaged");
+    let keys = again.index.keys();
+    assert_eq!(keys.len(), 80);
+    // the change of the cut line is lost; its file is adopted by its name
+    assert_eq!(
+        keys.iter().filter(|key| key.starts_with('v')).count(),
+        79,
+        "{keys:?}"
+    );
+    assert!(keys.contains(&"v78".to_string()));
+    assert!(keys.contains(&file_of("v79")));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_written_is_reported_and_nothing_crashes() {

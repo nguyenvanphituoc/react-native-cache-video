@@ -47,6 +47,7 @@ fn background_off_pauses_at_the_end_of_the_file_and_on_goes_on() {
     });
     let folder = Folder::new();
     let server = serving(&folder);
+    server.prefetch().set_segment_count(8.0).unwrap();
     let prefetch = server.prefetch();
     prefetch.configure(2.0, 1.0, false).unwrap();
     prefetch.start(&held.videos(2)).unwrap();
@@ -170,6 +171,7 @@ fn the_files_of_one_video_download_at_the_same_time_but_not_all_at_once() {
     let videos = Videos::sized(8, |_| None);
     let folder = Folder::new();
     let server = serving(&folder);
+    server.prefetch().set_segment_count(8.0).unwrap();
     server.prefetch().configure(1.0, 1.0, true).unwrap();
     let begun = std::time::Instant::now();
     server.prefetch().start(&videos.videos(1)).unwrap();

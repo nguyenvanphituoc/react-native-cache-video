@@ -34,12 +34,22 @@ import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 
 const PORT = 50123;
 const HLS_URL = 'https://cdn.example.com/path/master.m3u8';
-const MP4_URL = 'https://cdn.example.com/path/video.mp4';
+// neither a playlist nor a video the core serves
+const OTHER_URL = 'https://cdn.example.com/path/video.ts';
 
-const startMock = NativeProxyMock.start as jest.Mock;
+const rustServe = NativeProxyMock.rustServe as jest.Mock;
 
 // flush pending microtasks so in-flight promise chains settle
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// every attempt of one start is refused
+const rejectStart = () => {
+  const taken = () => Promise.reject(new Error('EADDRINUSE'));
+  rustServe
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken)
+    .mockImplementationOnce(taken);
+};
 
 // the REAL default-context manager (what a hook reaches with no provider
 // mounted above it) — React stores the createContext default here
@@ -54,11 +64,13 @@ describe('issue #8: reasoned fallback per cause', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    manager = new CacheManager('issue-8-test', true);
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
     warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    manager.disableBridgeServer();
     warnSpy.mockRestore();
   });
 
@@ -106,7 +118,7 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('TS-ERR-SERVER_NOT_STARTED (starting): native start still pending → SERVER_NOT_STARTED + original url', async () => {
-    startMock.mockImplementationOnce(() => new Promise(() => {})); // never settles
+    rustServe.mockImplementationOnce(() => new Promise(() => {})); // never settles
 
     manager.enableBridgeServer(PORT); // deliberately not awaited
     await flush();
@@ -119,7 +131,7 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('TS-ERR-SERVER_START_FAILED: 3 bind rejections → SERVER_START_FAILED + original url', async () => {
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
     await expect(manager.enableBridgeServer(PORT)).rejects.toThrow(
       'EADDRINUSE'
     );
@@ -131,7 +143,6 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('TS-ERR-APP_BACKGROUNDED: background stop, then resolve a URL → APP_BACKGROUNDED + original url', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     // the exact call the provider's !isForeground branch makes
@@ -144,7 +155,6 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('a plain (non-background) stop warns SERVER_NOT_STARTED, not APP_BACKGROUNDED', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     manager.disableBridgeServer(); // e.g. unmount cleanup
@@ -164,31 +174,32 @@ describe('issue #8: reasoned fallback per cause', () => {
     expect(warnings()).toEqual([FALLBACK_WARNINGS.INVALID_URL]);
   });
 
-  it('TS-ERR-UNSUPPORTED_URL: ready server + http(s) non-HLS url → UNSUPPORTED_URL + original url', async () => {
-    NativeProxyMock.__setStartResult(PORT);
+  it('TS-ERR-UNSUPPORTED_URL: ready server + http(s) url the core does not serve → UNSUPPORTED_URL + original url', async () => {
     await manager.enableBridgeServer(PORT);
 
-    const result = manager.reverseProxyURL(MP4_URL);
+    const result = manager.reverseProxyURL(OTHER_URL);
 
-    expect(result).toBe(MP4_URL);
+    expect(result).toBe(OTHER_URL);
     expect(warnings()).toEqual([FALLBACK_WARNINGS.UNSUPPORTED_URL]);
   });
 
   it('TS-INV-02: triggering each of the 6 fallback causes → 6 warnings, pairwise distinct, each naming its cause', async () => {
-    // 1. PROVIDER_MISSING — default context
-    defaultContextManager().reverseProxyURL(HLS_URL);
+    // 1. PROVIDER_MISSING — a marked manager of its own: the default context's
+    //    one says it once, and an earlier test made it say so
+    const unprovided = new CacheManager('issue-8-unprovided', false);
+    unprovided.isDefaultContext = true;
+    unprovided.reverseProxyURL(HLS_URL);
     // 2. SERVER_NOT_STARTED — provider manager, server idle
     manager.reverseProxyURL(HLS_URL);
     // 3. INVALID_URL — non-http scheme
     manager.reverseProxyURL('ftp://cdn.example.com/master.m3u8');
     // 4. SERVER_START_FAILED — retry budget exhausted
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
     await expect(manager.enableBridgeServer(PORT)).rejects.toThrow();
     manager.reverseProxyURL(HLS_URL);
-    // 5. UNSUPPORTED_URL — ready server, non-HLS url
-    NativeProxyMock.__setStartResult(PORT);
+    // 5. UNSUPPORTED_URL — ready server, a url the core does not serve
     await manager.enableBridgeServer(PORT);
-    manager.reverseProxyURL(MP4_URL);
+    manager.reverseProxyURL(OTHER_URL);
     // 6. APP_BACKGROUNDED — background stop
     manager.disableBridgeServer('backgrounded');
     manager.reverseProxyURL(HLS_URL);
@@ -222,7 +233,7 @@ describe('issue #8: reasoned fallback per cause', () => {
   it('TS-INV-01: every server state × valid + junk strings → returns a string, never throws, never null', async () => {
     const inputs = [
       HLS_URL,
-      MP4_URL,
+      OTHER_URL,
       '',
       'not-a-url',
       'ftp://cdn.example.com/master.m3u8',
@@ -243,7 +254,7 @@ describe('issue #8: reasoned fallback per cause', () => {
     assertAlwaysString(manager);
 
     // starting (native start pending forever)
-    startMock.mockImplementationOnce(() => new Promise(() => {}));
+    rustServe.mockImplementationOnce(() => new Promise(() => {}));
     manager.enableBridgeServer(PORT); // not awaited — never settles
     await flush();
     expect(manager.serverState.status).toBe('starting');
@@ -251,15 +262,15 @@ describe('issue #8: reasoned fallback per cause', () => {
 
     // failed
     const failedManager = new CacheManager('issue-8-failed', true);
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
     await expect(failedManager.enableBridgeServer(PORT)).rejects.toThrow();
     assertAlwaysString(failedManager);
 
     // ready
     const readyManager = new CacheManager('issue-8-ready', true);
-    NativeProxyMock.__setStartResult(PORT);
     await readyManager.enableBridgeServer(PORT);
     assertAlwaysString(readyManager);
+    readyManager.disableBridgeServer();
   });
 
   it('TS-REQ-url-missing: non-string input → defined fallback (warning + input passthrough), no crash', () => {
@@ -273,7 +284,6 @@ describe('issue #8: reasoned fallback per cause', () => {
   });
 
   it('TS-INV-03: confirmed-ready + HLS url → 127.0.0.1:<bound port> with NO warning (silent happy path)', async () => {
-    NativeProxyMock.__setStartResult(PORT);
     await manager.enableBridgeServer(PORT);
 
     const result = manager.reverseProxyURL(HLS_URL);
@@ -293,25 +303,23 @@ describe('issue #8 merged lifecycle fallback scenarios (GATE L1b D3)', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    manager = new CacheManager('issue-8-lifecycle', true);
+    NativeProxyMock.__enableRustIndex();
+    manager = new CacheManager();
     warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
+    manager.disableBridgeServer();
     warnSpy.mockRestore();
   });
 
   it('MERGED e2e happy path: provider enable flow → mocked native confirm → proxied URL, console silent', async () => {
     // the exact chain the provider foreground effect drives:
-    // enableBridgeServer → HttpProxy.start → NativeModules.CacheVideoHttpProxy
-    NativeProxyMock.__setStartResult(PORT);
+    // enableBridgeServer → NativeModules.CacheVideoHttpProxy.rustServe
     await manager.enableBridgeServer(PORT);
 
     // the native module really confirmed the bind (full chain, no unit shim)
-    expect(NativeProxyMock.start).toHaveBeenCalledWith(
-      PORT,
-      'issue-8-lifecycle'
-    );
+    expect(rustServe.mock.calls[0]![0]).toBe(PORT);
     expect(manager.serverState).toEqual({ status: 'ready', port: PORT });
 
     // playback asks for a URL (useAsyncCache stream path → reverseProxyURL)
@@ -323,13 +331,13 @@ describe('issue #8 merged lifecycle fallback scenarios (GATE L1b D3)', () => {
   });
 
   it('MERGED exhaustion path: 3 mocked bind rejections → SERVER_START_FAILED warning + origin url (UC-StartCacheServer TS-INV-03 chained)', async () => {
-    NativeProxyMock.__setStartRejection(new Error('EADDRINUSE'));
+    rejectStart();
 
     await expect(manager.enableBridgeServer(PORT)).rejects.toThrow(
       'EADDRINUSE'
     );
     // the retry budget was really spent (3 native attempts)
-    expect(startMock).toHaveBeenCalledTimes(MAX_START_RETRIES);
+    expect(rustServe).toHaveBeenCalledTimes(MAX_START_RETRIES);
 
     const result = manager.reverseProxyURL(HLS_URL);
 
@@ -340,7 +348,7 @@ describe('issue #8 merged lifecycle fallback scenarios (GATE L1b D3)', () => {
 
   it('BDD: dead server is impossible to miss — every bind fails, playback asks for a URL → reasoned SERVER_START_FAILED fallback, never silent', async () => {
     // Given every native bind attempt fails
-    NativeProxyMock.__setStartRejection(new Error('PORT_BIND_FAILED: in use'));
+    rejectStart();
 
     // When the provider enables caching (foreground effect, rejection
     // swallowed exactly like useProxyCacheProvider does) …

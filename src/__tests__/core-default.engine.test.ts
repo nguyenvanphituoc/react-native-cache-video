@@ -1,7 +1,7 @@
 /**
- * The Rust core is the engine `configure` picks unless `legacyJsProxy` is set,
- * and a core that cannot run is an error with a stable code, never a silent
- * fall back to the JavaScript proxy (REQ-16, REQ-17).
+ * The Rust core is the engine `configure` picks, and a core that cannot run is
+ * an error with a stable code, never a silent fall back to the JavaScript proxy
+ * (REQ-16, REQ-17).
  */
 import NativeProxyMock from '../__mock__/native-cache-video-http-proxy';
 import { recordEvents, resetTestHarness } from '../__mock__/harness';
@@ -47,9 +47,6 @@ jest.mock('../Hooks/useIsForeground', () => ({ useIsForeground: () => true }));
 
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 const PORT = 50321;
 const jsStart = mock.start as jest.Mock;
@@ -73,13 +70,12 @@ beforeEach(() => {
   resetTestHarness();
   rustServe.mockImplementation(originalServe);
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
 });
 
 describe('REQ-16: the default engine', () => {
-  it('16.1 configure with no legacyJsProxy: the core serves and the JS proxy does not', async () => {
+  it('16.1 configure: the core serves and the JS proxy does not', async () => {
     const manager = newManager();
     await manager.configure({});
     await manager.enableBridgeServer(PORT);
@@ -90,49 +86,15 @@ describe('REQ-16: the default engine', () => {
     manager.disableBridgeServer();
   });
 
-  it('16.2 legacyJsProxy true runs the JS proxy with a deprecation warning in the log', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const events: any[] = [];
-    const manager = newManager();
-    await manager.configure({
-      legacyJsProxy: true,
-      logging: { onLog: (event) => events.push(event) },
-    });
-    await manager.enableBridgeServer(PORT);
-
-    expect(jsStart).toHaveBeenCalledTimes(1);
-    expect(rustServe).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('deprecated'));
-    expect(events).toEqual([
-      expect.objectContaining({
-        level: 'warn',
-        event: 'legacy_js_proxy_deprecated',
-      }),
-    ]);
-    manager.disableBridgeServer();
-  });
-
-  it('16.2 legacyJsProxy false is the default: the core serves, no warning', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const manager = newManager();
-    await manager.configure({ legacyJsProxy: false });
-    await manager.enableBridgeServer(PORT);
-
-    expect(rustServe).toHaveBeenCalledTimes(1);
-    expect(jsStart).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
-    manager.disableBridgeServer();
-  });
-
-  it.each([['yes'], [null], [1]])(
-    '16.3 legacyJsProxy %p is refused with a config error naming the field',
+  it.each([[true], [false], ['yes'], [null], [1]])(
+    '16.2 legacyJsProxy %p is refused as removed, naming it',
     async (value) => {
       const manager = newManager();
       const error = await rejection(
-        manager.configure({ legacyJsProxy: value as any })
+        manager.configure({ legacyJsProxy: value } as any)
       );
 
-      expect(error.code).toBe('CONFIG_INVALID');
+      expect(error.code).toBe('OPTION_REMOVED');
       expect(error.field).toBe('legacyJsProxy');
       expect(error.message).toContain('legacyJsProxy');
       // nothing was chosen: no engine runs
@@ -140,22 +102,18 @@ describe('REQ-16: the default engine', () => {
     }
   );
 
-  it('16.4 a second configure with another flag is refused while the first engine runs', async () => {
+  it('16.4 a refused configure leaves the running server as it is', async () => {
     const manager = newManager();
     await manager.configure({});
     await manager.enableBridgeServer(PORT);
 
-    const error = await rejection(manager.configure({ legacyJsProxy: true }));
-    expect(error.code).toBe('ENGINE_CONFLICT');
+    const error = await rejection(
+      manager.configure({ legacyJsProxy: true } as any)
+    );
+
+    expect(error.code).toBe('OPTION_REMOVED');
     expect(manager.serverState.status).toBe('ready');
     expect(jsStart).not.toHaveBeenCalled();
-
-    // once the engine is stopped the other one can be chosen
-    manager.disableBridgeServer();
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-    await manager.configure({ legacyJsProxy: true });
-    await manager.enableBridgeServer(PORT);
-    expect(jsStart).toHaveBeenCalledTimes(1);
     manager.disableBridgeServer();
   });
 
@@ -246,7 +204,7 @@ describe('REQ-17: a missing core', () => {
     manager.disableBridgeServer();
   });
 
-  it('17.5 the library is absent and legacyJsProxy is false: no JS proxy is started', async () => {
+  it('17.5 the library is absent: no JS proxy is started', async () => {
     mock.__setRustCoreMissing();
     const manager = newManager();
     await rejection(manager.configure({}));

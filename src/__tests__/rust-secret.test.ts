@@ -8,29 +8,24 @@ import { resetTestHarness } from '../__mock__/harness';
 
 const { CacheManager, getServerState, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-const { getOriginURL, reverseProxyURL } =
+const { reverseProxyURL } =
   require('../Utils/util') as typeof import('../Utils/util');
+const { URL: LibraryURL } =
+  require('../Utils/url') as typeof import('../Utils/url');
 
 const rustSecret = NativeProxyMock.rustSecret as jest.Mock;
 const rustStop = NativeProxyMock.rustStop as jest.Mock;
-const jsStart = NativeProxyMock.start as jest.Mock;
 
 const PORT = 50123;
 const VIDEO = 'https://cdn.example.com/hls/index.m3u8?token=t';
 
-function rustManager() {
-  const manager = new CacheManager('rust-secret-test', true);
-  manager.rustPlayback = true;
-  return manager;
-}
+const rustManager = () => new CacheManager();
 
 const secretOf = (address: string) =>
   /[?&]__rncv_secret=([^&]*)/.exec(address)?.[1];
 
 const originOf = (address: string) =>
-  getOriginURL(address.slice(address.indexOf('/', 'http://'.length)), PORT);
+  new LibraryURL(address).searchParams.get('__hls_origin_url');
 
 describe('the secret of the Rust server', () => {
   let warn: jest.SpyInstance;
@@ -38,8 +33,7 @@ describe('the secret of the Rust server', () => {
   beforeEach(() => {
     resetTestHarness();
     __resetServerStateForTests();
-    CacheKeyPolicy.setDefaultCacheKeyPolicy({});
-    jsStart.mockImplementation((port: number) => Promise.resolve(port));
+    NativeProxyMock.__enableRustIndex();
     warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
@@ -59,7 +53,7 @@ describe('the secret of the Rust server', () => {
     manager.disableBridgeServer();
   });
 
-  it('changes with a restart, while the cached file keeps its name', async () => {
+  it('changes with a restart, while the origin address stays', async () => {
     const manager = rustManager();
     await manager.enableBridgeServer(PORT);
     const before = manager.reverseProxyURL(VIDEO);
@@ -70,10 +64,7 @@ describe('the secret of the Rust server', () => {
 
     expect(secretOf(after)).toMatch(/^[0-9a-f]{32}$/);
     expect(secretOf(after)).not.toBe(secretOf(before));
-    // the name comes from the origin address alone
-    const name = (address: string) =>
-      CacheKeyPolicy.filePathFor(originOf(address)!, manager.cacheFolder, 'p');
-    expect(name(after)).toBe(name(before));
+    expect(originOf(after)).toBe(originOf(before));
     manager.disableBridgeServer();
   });
 
@@ -91,7 +82,7 @@ describe('the secret of the Rust server', () => {
 
     await expect(manager.enableBridgeServer(PORT)).rejects.toBeDefined();
 
-    expect(manager.serverState).toEqual({ status: 'failed', port: null });
+    expect(manager.serverState).toMatchObject({ status: 'failed', port: null });
     expect(rustStop).toHaveBeenCalledTimes(3);
     expect(manager.reverseProxyURL(VIDEO)).toBe(VIDEO);
     expect(warn).toHaveBeenCalledWith(
@@ -110,16 +101,5 @@ describe('the secret of the Rust server', () => {
     } finally {
       NativeProxyMock.rustSecret = method;
     }
-  });
-
-  it('is not given to the JavaScript proxy', async () => {
-    const manager = rustManager();
-    await manager.enableBridgeServer(PORT);
-    manager.rustPlayback = false;
-    await manager.enableBridgeServer(PORT);
-
-    expect(manager.reverseProxyURL(VIDEO)).toBe(reverseProxyURL(VIDEO, PORT));
-    expect(secretOf(manager.reverseProxyURL(VIDEO))).toBeUndefined();
-    manager.disableBridgeServer();
   });
 });

@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import {
-  keyFor,
+  KEY_PREFIX,
   RNCV_CACHE_STATUS,
   useProxyCacheManager,
   type CacheStatus,
@@ -25,17 +25,24 @@ function CacheControls({ uri }: { uri: string }) {
 
   React.useEffect(() => {
     setStatus(undefined);
-    const key = keyFor(uri);
+    let live = true;
     const subscription = DeviceEventEmitter.addListener(
       RNCV_CACHE_STATUS,
-      (event: { key: string; status: CacheStatus }) => {
-        if (event.key === key) {
+      async (event: { key: string; status: CacheStatus }) => {
+        // the event names the bare hash; `explainKey` puts the prefix before
+        // it and the file extension after it
+        const { key } = await cacheManager.explainKey(uri);
+        const hash = key.slice(KEY_PREFIX.length + 1).split('.')[0];
+        if (live && hash === event.key) {
           setStatus(event.status);
         }
       }
     );
-    return () => subscription.remove();
-  }, [uri]);
+    return () => {
+      live = false;
+      subscription.remove();
+    };
+  }, [cacheManager, uri]);
 
   const run = async (label: string, work: () => Promise<unknown>) => {
     setAction({ label, state: 'loading' });

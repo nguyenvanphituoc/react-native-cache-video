@@ -1,37 +1,40 @@
 import { DeviceEventEmitter } from 'react-native';
-import type { CoreConfig, MemoryCacheDelegate } from '../types/type';
+import type { CoreConfig } from '../types/type';
 import {
   MAX_START_RETRIES,
   SERVER_START_FAILED_EVENT,
 } from '../Utils/constants';
-import * as CacheKeyPolicy from '../Utils/cacheKeyPolicy';
 import {
   answerEviction,
   clearInCore,
   CORE_ERROR_EVENT,
   coreError,
-  coreIndexPlan,
   dumpCore,
   explainKeyInCore,
   logWanted,
+  mergeCoreConfig,
   parseCoreConfig,
   prefetchInCore,
   probeRustCore,
   removeKeyInCore,
   sendAppStateToCore,
   sendCoreConfig,
-  setRustIndexLimit,
   statusOfCore,
   type CoreDumpEntry,
   type CoreError,
   type CoreExplainedKey,
   type CoreLogInput,
   type CoreStatus,
-  type ParsedCoreConfig,
   type RustCorePoll,
 } from '../Libs/rustCore';
-import { setMemoryCacheDelegate } from './indexOwner';
-import { setServerState, type ManagerState } from './state';
+import { applyIndexLimit, baseOf } from './configShare';
+import { forgetFiles } from './knownFiles';
+import {
+  forgetPrefetchKey,
+  keepForRestart,
+  stopPrefetch,
+} from './preCacheDelegate';
+import { coreServes, setServerState, type ManagerState } from './state';
 
 // - MARK: The core as the engine
 /** The state and the event of a core that could not run; returns the error. */
@@ -71,87 +74,52 @@ export async function startCoreSession(s: ManagerState): Promise<void> {
   s.logLost = 0;
   s.appStateSent = undefined;
   if (config.clearOnStart) {
+    forgetFiles();
     await clearInCore();
   }
   await sendCoreConfig(config, { serving: true, indexing: true });
 }
 
-function warnLegacy(parsed: ParsedCoreConfig) {
-  const message =
-    'react-native-cache-video: legacyJsProxy is deprecated; the JavaScript proxy is removed in a later version. See docs/migration-rust-core.md.';
-  console.warn(message);
-  // the core's log is not running: the warning goes to onLog directly
-  try {
-    parsed.logging.onLog?.({
-      ts: Date.now(),
-      level: 'warn',
-      event: 'legacy_js_proxy_deprecated',
-      module: 'js',
-      message,
+/**
+ * What the app handed to `configure`, checked and given to the core. It is
+ * merged over the configuration in force; with `replace` (the provider's
+ * `config` property) it is the whole of it.
+ */
+export function configure(
+  s: ManagerState,
+  config: CoreConfig,
+  replace?: boolean
+): Promise<void> {
+  const apply = () => applyConfig(s, config, replace);
+  // one at a time: each merges over what the one before left
+  const applied =
+    s.configuresPending > 0 ? s.configuring!.then(apply) : apply();
+  s.configuresPending++;
+  // kept without its rejection: the caller of `configure` has that
+  s.configuring = applied
+    .catch(() => {})
+    .then(() => {
+      s.configuresPending--;
     });
-  } catch (_error) {
-    // a handler's fault never stops the library
-  }
+  return applied;
 }
 
-/** What the app handed to `configure`, checked, with the engine it picks. */
-export async function configure(
+async function applyConfig(
   s: ManagerState,
-  config: CoreConfig
+  config: CoreConfig,
+  replace?: boolean
 ): Promise<void> {
   // Nothing is kept until every check has passed.
-  const parsed = parseCoreConfig(config);
-  const engine = parsed.legacyJsProxy ? 'legacy' : 'core';
-  const status = s.serverState.status;
-  if (
-    s.engine !== undefined &&
-    s.engine !== engine &&
-    (status === 'starting' || status === 'ready')
-  ) {
-    throw coreError(
-      'ENGINE_CONFLICT',
-      `configure: the ${s.engine} engine is running; stop it before choosing the ${engine} engine`,
-      { field: 'legacyJsProxy' }
-    );
-  }
-  if (engine === 'legacy') {
-    s.engine = 'legacy';
-    s.configFailure = undefined;
-    s.coreConfig = undefined;
-    s.rustPlayback = false;
-    warnLegacy(parsed);
-    const { delegate, urlKeyExtractor } = parsed.legacyOptions;
-    if (
-      typeof delegate === 'object' &&
-      delegate !== null &&
-      typeof (delegate as MemoryCacheDelegate<any>).didEvictHandler ===
-        'function'
-    ) {
-      setMemoryCacheDelegate(s, delegate as MemoryCacheDelegate<any>);
-    }
-    if (typeof urlKeyExtractor === 'function') {
-      CacheKeyPolicy.setDefaultCacheKeyPolicy({
-        ...CacheKeyPolicy.getDefaultCacheKeyPolicy(),
-        urlKeyExtractor: urlKeyExtractor as (url: string) => string,
-      });
-    }
-    return;
-  }
-  if (CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor) {
-    throw coreError(
-      'OPTION_REMOVED',
-      'urlKeyExtractor was removed: the Rust core cannot run it. See docs/migration-rust-core.md for the replacement, or set legacyJsProxy: true (deprecated) to keep the JavaScript proxy.',
-      { field: 'urlKeyExtractor', migration: 'docs/migration-rust-core.md' }
-    );
-  }
+  let parsed = parseCoreConfig(config);
+  const raw = mergeCoreConfig(baseOf(s, replace), config);
+  parsed = parseCoreConfig(raw);
   try {
     await probeRustCore();
   } catch (error) {
     const failure = error as CoreError;
-    // The engine is chosen all the same: a start now fails with this error
-    // and the JavaScript proxy does not take over.
-    s.engine = 'core';
+    // a start now fails with this error
     s.coreConfig = undefined;
+    s.rawConfig = undefined;
     s.configFailure = failure;
     DeviceEventEmitter.emit(CORE_ERROR_EVENT, {
       code: failure.code,
@@ -162,20 +130,22 @@ export async function configure(
   const serving = s.serverState.status === 'ready';
   // The core refuses a value the guards allowed: thrown with its field, and
   // the configuration in force stays the last good one.
-  await sendCoreConfig(parsed, {
-    serving,
-    indexing: serving && s.indexRunning,
-  });
-  const before = s.coreConfig && coreIndexPlan(s.coreConfig.cache);
-  s.configFailure = undefined;
-  s.engine = 'core';
-  s.coreConfig = parsed;
-  s.rustPlayback = true;
-  if (serving && s.indexRunning && before) {
-    const plan = coreIndexPlan(parsed.cache);
-    if (plan.policy !== 0 && plan.policy === before.policy) {
-      await setRustIndexLimit(plan.capacity);
+  const scope = { serving, indexing: serving && s.indexRunning };
+  try {
+    await sendCoreConfig(parsed, scope);
+  } catch (error) {
+    // the core took what came before the refused value
+    if (s.coreConfig) {
+      await sendCoreConfig(s.coreConfig, scope).catch(() => {});
     }
+    throw error;
+  }
+  s.configFailure = undefined;
+  s.coreConfig = parsed;
+  s.rawConfig = raw;
+  s.ownConfig ||= replace || Object.keys(config).length > 0;
+  if (serving && s.indexRunning) {
+    await applyIndexLimit(s, parsed);
   }
 }
 
@@ -201,7 +171,6 @@ export async function pushAppState(s: ManagerState): Promise<void> {
   s.appStatePushing = true;
   try {
     while (
-      s.engine === 'core' &&
       s.coreConfig &&
       s.serverState.status === 'ready' &&
       s.appStateSent !== s.appInBackground
@@ -295,7 +264,7 @@ export async function handleCorePoll(
 }
 
 function requireCore(s: ManagerState): void {
-  if (s.engine !== 'core' || !s.coreConfig) {
+  if (!s.coreConfig) {
     throw coreError(
       'NOT_CONFIGURED',
       'the Rust core is not configured: call configure() first'
@@ -327,17 +296,28 @@ export async function coreStatus(s: ManagerState): Promise<CoreStatus> {
 /** Deletes the video with `key`, as `dump` lists it: `false` when unknown. */
 export async function remove(s: ManagerState, key: string): Promise<boolean> {
   requireCore(s);
+  if (coreServes(s)) {
+    await forgetPrefetchKey(s, key);
+    forgetFiles([key]);
+  }
   return removeKeyInCore(key);
 }
 
 /** Deletes every cached video; resolves with the number of files. */
 export async function clear(s: ManagerState): Promise<number> {
   requireCore(s);
+  // before the files go: nothing still downloading brings one back
+  stopPrefetch(s);
+  forgetFiles();
   return clearInCore();
 }
 
 /** Prefetches the first videos of `urls`; how many the core took. */
 export async function prefetch(s: ManagerState, urls: string[]) {
   requireCore(s);
-  return prefetchInCore(urls);
+  // the window the core holds is this one now, not the hooks' one
+  s.corePrefetch.sent = undefined;
+  const accepted = await prefetchInCore(urls);
+  keepForRestart(s, urls.slice(0, accepted));
+  return accepted;
 }

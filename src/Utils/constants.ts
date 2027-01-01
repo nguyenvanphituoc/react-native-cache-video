@@ -1,18 +1,9 @@
 //
-export const SIGNAL_NOT_DOWNLOAD_ACTION = 0x1;
-// this is important to avoid evict item that just download and does not access anytime
-// we assume that if item is not access in any time, it will be have second chance to access
-export const SECOND_CHANCE_TO_COUNT = 0;
 export const KEY_PREFIX = 'react-native-cache-video';
 
-// application/x-mpegurl
-// application/vnd.apple.mpegurl
-export const HLS_CONTENT_TYPE = 'application/x-mpegurl';
-export const HLS_VIDEO_TYPE = 'video/MP2T';
 export const HLS_CACHING_RESTART = 'RNCV_HLS_CACHING_RESTART';
 export const QUERY_ORIGIN_PATH = '__hls_origin_url';
 export const LOCALHOST = 'http://127.0.0.1';
-export const VIDEO_EXTENSIONS = ['mp4', 'webm', 'mov', 'avi', 'wmv'];
 
 export const THRESH_HOLD_TIMEOUT = 300;
 export const MIN_PORT = 49152;
@@ -36,7 +27,8 @@ export type FallbackReason =
   | 'SERVER_START_FAILED'
   | 'APP_BACKGROUNDED'
   | 'INVALID_URL'
-  | 'UNSUPPORTED_URL';
+  | 'UNSUPPORTED_URL'
+  | 'CORE_MISSING';
 
 export const FALLBACK_WARNINGS: Record<FallbackReason, string> = {
   PROVIDER_MISSING:
@@ -50,4 +42,6 @@ export const FALLBACK_WARNINGS: Record<FallbackReason, string> = {
     'reverseProxyURL [INVALID_URL]: unsupported URL scheme — cannot proxy',
   UNSUPPORTED_URL:
     'reverseProxyURL [UNSUPPORTED_URL]: URL type not proxied — serving from origin',
+  CORE_MISSING:
+    'react-native-cache-video [CORE_MISSING]: the Rust core is not in this app — served from origin; rebuild the app',
 };

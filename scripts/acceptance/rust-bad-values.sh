@@ -122,10 +122,7 @@ check(
 );
 
 const methods = {
-  rustStart: ['port'],
   rustServe: ['port', 'cacheFolder', 'denylist'],
-  rustCancel: ['playlistFile', 'listed'],
-  rustSaveTotals: ['cacheFolder', 'totals'],
   rustSecret: [],
   // the methods of the Rust core as the default engine (REQ-22)
   rustInit: [],
@@ -143,7 +140,7 @@ const methods = {
   rustExplainKey: ['address'],
 };
 // methods that return no promise: nothing to reject
-const noPromise = ['rustSaveTotals', 'rustEvictionStop'];
+const noPromise = ['rustEvictionStop'];
 for (const [method, args] of Object.entries(methods)) {
   // without a promise there is nothing to reject
   const allowed = noPromise.includes(method) ? ['returned', 'threw'] : ['rejected', 'threw'];

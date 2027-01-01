@@ -124,7 +124,11 @@ No source file may be over 300 lines (blank and comment-only lines are not count
 
 We use [release-it](https://github.com/release-it/release-it) to make it easier to publish new versions. It handles common tasks like bumping version based on semver, creating tags and releases etc.
 
-To publish new versions, run the following:
+`yarn release` bumps the version, tags it and creates the GitHub release; it does not publish. Publishing that
+release starts `.github/workflows/publish.yml`, which builds the Rust core, checks the package and publishes it.
+Never run `npm publish` from your own machine: the package would lack the built core.
+
+To make a new release, run the following:
 
 ```sh
 yarn release

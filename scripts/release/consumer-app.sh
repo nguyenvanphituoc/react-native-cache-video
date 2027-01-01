@@ -6,8 +6,8 @@
 #   consumer-app.sh cli|expo <tarball> <folder>   makes <folder>/<cli|expo>
 #
 # The apps are a React Native CLI app (RN 0.81) and an Expo app (SDK 54). Each
-# plays one public HLS stream through the core (`rustPlayback`) when it starts,
-# and shows the server state. The setup of the README is applied here as the
+# plays one public HLS stream through the core when it starts, and shows the
+# server state. The setup of the README is applied here as the
 # README gives it: the Android network security config for 127.0.0.1 (CLI), the
 # iOS exception for 127.0.0.1 and localhost (CLI), and the config plugin (Expo).
 # What else is written is the platform's own, not the library's: the iOS 27
@@ -98,7 +98,7 @@ function Player() {
 
 export default function App() {
   return (
-    <CacheManagerProvider rustPlayback>
+    <CacheManagerProvider>
       <Player />
     </CacheManagerProvider>
   );

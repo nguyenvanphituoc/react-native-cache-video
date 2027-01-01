@@ -7,9 +7,6 @@ import { resetTestHarness } from '../__mock__/harness';
 
 const { CacheManager, __resetServerStateForTests } =
   require('../ProxyCacheManager') as typeof import('../ProxyCacheManager');
-const CacheKeyPolicy =
-  require('../Utils/cacheKeyPolicy') as typeof import('../Utils/cacheKeyPolicy');
-
 const mock = NativeProxyMock as any;
 const PORT = 50322;
 const GUIDE = 'docs/migration-rust-core.md';
@@ -28,7 +25,6 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 beforeEach(() => {
   resetTestHarness();
   __resetServerStateForTests();
-  CacheKeyPolicy.setDefaultCacheKeyPolicy({});
   mock.__enableRustIndex();
   jest.restoreAllMocks();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -38,7 +34,7 @@ const delegate = { didEvictHandler: async () => {} };
 
 describe('REQ-18: removed options', () => {
   it('18.1 a delegate is rejected with OPTION_REMOVED naming it and the guide', async () => {
-    const error = await rejection(newManager().configure({ delegate }));
+    const error = await rejection(newManager().configure({ delegate } as any));
 
     expect(error.code).toBe('OPTION_REMOVED');
     expect(error.field).toBe('delegate');
@@ -62,32 +58,18 @@ describe('REQ-18: removed options', () => {
     expect(error.message).toContain(GUIDE);
   });
 
-  it('18.2 a key function set the older way is refused too', async () => {
-    CacheKeyPolicy.setDefaultCacheKeyPolicy({ urlKeyExtractor: (u) => u });
-
-    const error = await rejection(newManager().configure({}));
+  it('18.2 legacyJsProxy no longer lets them through', async () => {
+    const error = await rejection(
+      newManager().configure({
+        legacyJsProxy: true,
+        delegate,
+        urlKeyExtractor: (url: string) => url.split('?')[0],
+      } as any)
+    );
 
     expect(error.code).toBe('OPTION_REMOVED');
-    expect(error.field).toBe('urlKeyExtractor');
-  });
-
-  it('18.2 with legacyJsProxy true they are accepted as before', async () => {
-    const manager = newManager();
-    await manager.configure({
-      legacyJsProxy: true,
-      delegate,
-      urlKeyExtractor: (url: string) => url.split('?')[0],
-      onAccess: () => {},
-      onEvict: () => {},
-    });
-    await manager.enableBridgeServer(PORT);
-
-    expect(mock.start).toHaveBeenCalledTimes(1);
-    expect(mock.rustServe).not.toHaveBeenCalled();
-    expect(
-      CacheKeyPolicy.getDefaultCacheKeyPolicy()?.urlKeyExtractor
-    ).toBeInstanceOf(Function);
-    manager.disableBridgeServer();
+    expect(error.field).toBe('legacyJsProxy');
+    expect(mock.start).not.toHaveBeenCalled();
   });
 
   it('18.3 undefined is absent and is accepted', async () => {
@@ -97,7 +79,7 @@ describe('REQ-18: removed options', () => {
       urlKeyExtractor: undefined,
       onAccess: undefined,
       onEvict: undefined,
-    });
+    } as any);
     await manager.enableBridgeServer(PORT);
 
     expect(mock.rustServe).toHaveBeenCalledTimes(1);
@@ -118,7 +100,7 @@ describe('REQ-18: removed options', () => {
 
   it('18.4 a rejected configure leaves nothing behind; a valid one starts the core', async () => {
     const manager = newManager();
-    await rejection(manager.configure({ delegate }));
+    await rejection(manager.configure({ delegate } as any));
 
     // no native call, no engine
     expect(mock.rustInit).not.toHaveBeenCalled();

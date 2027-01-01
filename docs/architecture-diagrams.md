@@ -1,59 +1,40 @@
 # Architecture diagrams
 
-How the library works now that the Rust core is the default engine: who does what, which controls the
-developer keeps, and the path from React Native to native code. The diagrams are drawn from the source
-(`src/`, `rust/src/`, `ios/`, `android/`). Migration guide: [migration-rust-core.md](migration-rust-core.md).
-Measurements: [baseline/rust-only-perf.md](baseline/rust-only-perf.md).
+How the library works: who does what, which controls the developer keeps, and the path from React Native to
+native code. The diagrams are drawn from the source (`src/`, `rust/src/`, `ios/`, `android/`). Migration
+guide: [migration-rust-core.md](migration-rust-core.md).
 
-## 1. Two engines and who decides which one runs
+## 1. One engine
 
 The library runs an HTTP server on `127.0.0.1` inside the app. The player asks this server for video, and
-the server serves it from the cache or from the CDN. **The Rust core is now the default.** The JavaScript
-proxy remains only behind `config.legacyJsProxy: true` (deprecated, to be removed in a later version).
+the server serves it from the cache or from the CDN. The server is the Rust core; there is no other engine.
 
 ```mermaid
 flowchart TD
-  P["CacheManagerProvider"]
-  Q{"Is there a config?"}
-  Q2{"rustPlayback<br/>set explicitly?"}
-  LG{"config.legacyJsProxy<br/>= true?"}
-  CORE["Rust core (default)<br/>configure(config) or configure({})"]
-  LEG["JavaScript proxy (deprecated)<br/>keeps delegate, urlKeyExtractor, onAccess, onEvict"]
-  OLD["Old rustPlayback behaviour<br/>(index mode, see README)"]
+  P["CacheManagerProvider<br/>config, or none for the defaults"]
+  C["cacheManager.configure(config)"]
+  CORE["Rust core"]
+  ERR["onConfigError(error)<br/>no server"]
 
-  P --> Q
-  Q -->|"yes"| LG
-  Q -->|"no"| Q2
-  Q2 -->|"no"| CORE
-  Q2 -->|"yes"| OLD
-  LG -->|"no"| CORE
-  LG -->|"yes"| LEG
+  P --> C
+  C -->|"accepted"| CORE
+  C -->|"refused"| ERR
 ```
 
-When a config is refused, **no server runs and there is no fallback to the JavaScript proxy**.
 `onConfigError` receives one of these error codes: `CONFIG_INVALID`, `OPTION_REMOVED`, `CORE_MISSING`,
-`CORE_INIT_FAILED`, `ENGINE_CONFLICT`.
+`CORE_INIT_FAILED`.
 
 ## 2. Video playback path: JavaScript is not on the data path
 
 ```mermaid
 flowchart LR
-  subgraph legacy["legacyJsProxy (deprecated)"]
-    PL1["Video player"] --> S1["Native server<br/>GCDWebServer / NanoHTTPD"]
-    S1 -->|"event for every request"| M1["CacheManager (JS)<br/>parse, download, store in cache"]
-    M1 -->|"respond"| S1
-    M1 --> O1["CDN + cache files"]
-  end
-
-  subgraph core["Rust core (default)"]
-    PL2["Video player"] --> S2["Rust server<br/>hyper + tokio, 127.0.0.1"]
-    S2 --> O2["CDN + cache files"]
-    M2["CacheManager (JS)<br/>control only: configure, poll every 500 ms"] -.->|"never touches the data"| S2
-  end
+  PL["Video player"] --> S["Rust server<br/>hyper + tokio, 127.0.0.1"]
+  S --> O["CDN + cache files"]
+  M["CacheManager (JS)<br/>control only: configure, poll every 500 ms"] -.->|"never touches the data"| S
 ```
 
-On the Rust path the core downloads, verifies, writes and serves both HLS and MP4. JavaScript only sets
-the configuration, asks for the state, and answers policy questions when the core asks.
+The core downloads, verifies, writes and serves both HLS and MP4. JavaScript only sets the configuration,
+names the addresses to fetch ahead, asks for the state, and answers policy questions when the core asks.
 
 ## 3. Starting the Rust core
 
@@ -62,16 +43,16 @@ result, and only then starts.
 
 ```mermaid
 flowchart TD
-  A["CacheManagerProvider<br/>config or {} (default)"]
+  A["CacheManagerProvider<br/>config or {}"]
   B["cacheManager.configure(config)<br/>validates: CONFIG_INVALID, OPTION_REMOVED"]
-  C["startRustCore() in src/Libs/rustCore.ts<br/>rustServe(port, cacheFolder, ...)"]
+  C["startRustCore() in src/Libs/rustCore/<br/>rustServe(port, cacheFolder, ...)"]
   D["TurboModule CacheVideoHttpProxy<br/>iOS: rncv_core_serve, Android: RustCore.serve"]
-  E["rust/src/lib.rs: serve()<br/>a single server (static Mutex)"]
-  F["rust/src/server.rs: Server::listen()<br/>binds 127.0.0.1, a new 128-bit secret on every start"]
+  E["rust/src/ffi"]
+  F["rust/src/controller<br/>binds 127.0.0.1, a new 128-bit secret on every start"]
   G["state = ready, returns the port to JS<br/>reverseProxyURL adds the secret to the address"]
   R["Retry with another port"]
   X["state = failed<br/>the player uses the original URL"]
-  ERR["onConfigError(error)<br/>no server, no fallback to JS"]
+  ERR["onConfigError(error)<br/>no server"]
 
   A --> B
   B -->|"valid"| C --> D --> E --> F
@@ -83,21 +64,22 @@ flowchart TD
 ```
 
 The core never calls JavaScript. JavaScript asks the core every 500 ms (`RUST_POLL_MS` in
-`src/ProxyCacheManager.ts`), so everything the core wants to say travels in the answer to that poll.
+`src/CacheManagerParts/rustSync.ts`), so everything the core wants to say travels in the answer to that poll.
 
 ## 4. Which controls the developer keeps
 
-The Rust core is fast, but the policy still belongs to the developer. The diagram links each control to
-where it is configured and where it can be observed.
+The policy belongs to the developer. The diagram links each control to where it is configured and where it
+can be observed.
 
 ```mermaid
 flowchart LR
   subgraph dev["Developer sets (CoreConfig)"]
     C1["cache.maxVideos / maxBytes<br/>cache.chooseVictims<br/>cache.protect"]
-    C2["keyRules (declarative JSON)<br/>dropParams, keepParams,<br/>dropHost, keepHost, replacePathPart"]
-    C3["prefetch<br/>window, concurrency"]
+    C2["keyRules and signingParams"]
+    C3["prefetch<br/>window, concurrency, segmentCount"]
     C4["logging<br/>level, ringSize,<br/>evictionTimeoutMs, onLog"]
     C5["cache.onAccessBatch<br/>clear.onStart"]
+    C6["origin<br/>headers, allowPrivateHosts"]
   end
 
   subgraph core2["Rust core carries out"]
@@ -105,11 +87,12 @@ flowchart LR
     K2["Cache key generation"]
     K3["Sliding-window prefetch"]
     K4["Log ring + count of lost events"]
+    K5["Origin client and private-host guard"]
   end
 
   subgraph see["Developer observes"]
     V1["dump(): every video in the cache"]
-    V2["explainKey(url): the key and the rules that changed it"]
+    V2["explainKey(url), lookup(url)"]
     V3["status(): policy, size, prefetch"]
     V4["onLog: eviction, policy_fallback,<br/>eviction_all_protected"]
   end
@@ -119,6 +102,7 @@ flowchart LR
   C3 --> K3
   C4 --> K4
   C5 --> K1
+  C6 --> K5
   K1 --> V1
   K1 --> V3
   K2 --> V2
@@ -157,9 +141,9 @@ Two things to remember: a video in `cache.protect` is never removed (if every ca
 nothing is removed and the log records `eviction_all_protected`), and a video that was just read, just added
 or is in use is never put on the candidate list.
 
-## 6. Cache key: declarative rules instead of `urlKeyExtractor`
+## 6. Cache key: declarative rules
 
-The Rust core cannot run a JavaScript function, so the key is decided by JSON rules. The rules apply in the
+The core cannot run a JavaScript function, so the key is decided by JSON rules. The rules apply in the
 order they are written. `explainKey(url)` shows the final key and which rule changed it.
 
 ```mermaid
@@ -216,7 +200,7 @@ flowchart TD
     I1["staticlib .a, 3 targets<br/>rust/dist/ios/RncvCore.xcframework"]
     I2["pod install: the podspec<br/>adds vendored_frameworks if the files exist"]
     I3["When compiling CacheVideoHttpProxy.mm<br/>__has_include('rncv_core.h')"]
-    I4["Calls the C ABI (rust/src/ios.rs)<br/>rncv_core_serve, _poll, _stop"]
+    I4["Calls the C ABI (rust/src/ffi/ios.rs)<br/>rncv_core_serve, _poll, _stop"]
     I1 --> I2 --> I3 --> I4
   end
 
@@ -224,7 +208,7 @@ flowchart TD
     A1["cdylib .so, 4 ABIs<br/>rust/dist/android/jniLibs<br/>+ verifier.jar"]
     A2["android/build.gradle<br/>jniLibs.srcDir packs the .so into the APK"]
     A3["At run time: RustCore.kt<br/>System.loadLibrary('rncv_core')"]
-    A4["Matches the JNI names (rust/src/android.rs)<br/>Java_com_cachevideo_RustCore_*"]
+    A4["Matches the JNI names (rust/src/ffi/android/)<br/>Java_com_cachevideo_RustCore_*"]
     A1 --> A2 --> A3 --> A4
   end
 
@@ -234,8 +218,8 @@ flowchart TD
 ```
 
 If the Rust core is missing from the build, the app still builds. Then `configure` is refused with
-`CORE_MISSING`, no server runs, and there is no fallback to the JavaScript proxy. On iOS, run
-`build.sh ios` before `pod install`.
+`CORE_MISSING`, no server runs, and video plays from the origin. On iOS, run `build.sh ios` before
+`pod install`.
 
 ## 9. Bare React Native and Expo
 
@@ -272,7 +256,7 @@ React Native.
 
 ```mermaid
 flowchart TD
-  J["JS (Hermes): CacheVideoHttpProxy<br/>src/Libs/httpProxy.ts, src/Libs/rustCore.ts"]
+  J["JS (Hermes): CacheVideoHttpProxy<br/>src/Libs/nativeProxy.ts, src/Libs/rustCore/"]
 
   subgraph newarch["New Architecture part"]
     H["JSI: nativeModuleProxy<br/>of React Native"]
@@ -300,18 +284,11 @@ flowchart TD
 
 ## Notes and known limits
 
-- Every measurement comes from virtual devices (iOS simulator, Android emulator) on one Mac. Nothing has
-  been measured on a real phone, and the oldest supported system (iOS 15.1, Android API 24) has not been run.
+- Every measurement comes from virtual devices (iOS simulator, Android emulator) on one Mac, or from a Mac
+  process. Nothing has been measured on a real phone, and the oldest supported system (iOS 15.1, Android API
+  24) has not been run.
 - `prefetch.runInBackground` has no effect yet: the provider still stops the server when the app goes to the
   background, even though the app state is reported to the core through `reportAppState`.
-- The first seek in a large uncached MP4 has to wait until the whole file has downloaded (the core buffers up
-  to the file limit), and this has not been measured on a device. Memory while reading a range of a large
-  uncached MP4 can reach about twice the file size (measured in a Mac process, not on a device).
-- On iOS, when JavaScript is busy, the core's prefetch rate is lower than the JavaScript proxy's in the
-  measurement (125 against 187.5 segments per second). The full table is in
-  [baseline/rust-only-perf.md](baseline/rust-only-perf.md).
-- In `src/Libs/httpProxy.ts`, `global.__turboModuleProxy` does not exist in bridgeless mode, so the code
-  takes the `NativeModules` branch. That branch still reaches the right TurboModule through
-  `nativeModuleProxy` (read from React Native 0.81.6 source, not run to confirm).
+- A far seek in a large uncached MP4 waits until the download reaches it.
 
 More about the Rust core: [rust/README.md](../rust/README.md).

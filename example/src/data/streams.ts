@@ -1,3 +1,20 @@
+export type ListVideo = { title: string; thumb: string; sources: string[] };
+
+// The videos of `scripts/origin/server.mjs` on the development machine, which
+// the Release cells play: no public network decides their result.
+export const localVideos: ListVideo[] = [
+  'ts/index.m3u8',
+  'fmp4/index.m3u8',
+  'byterange/index.m3u8',
+  'hd/index.m3u8',
+  'video.mp4',
+].map((path) => ({
+  title: path,
+  thumb:
+    'https://storage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg',
+  sources: [`http://127.0.0.1:8899/${path}`],
+}));
+
 export const mediaJSON = {
   categories: [
     {

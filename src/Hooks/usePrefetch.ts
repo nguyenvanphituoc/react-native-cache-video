@@ -5,14 +5,12 @@ import { useProxyCacheManager } from './useProxyCacheProvider';
 import type {
   PrefetchWindowChangedPayload,
   SetActiveWindowOpts,
-} from '../Provider/PrefetchWindow';
+} from '../types/type';
 
-// TASK-013 ([[usecases/UC-UsePrefetchHook]]): usePrefetch() wires a list's
-// viewability signal into TASK-011's setActiveWindow, matching the
-// established hook/context-consumption shape (useAsyncCache, `useCache.ts:7`;
-// useProxyCacheManager, `useProxyCacheProvider.tsx:96`). This hook does NOT
-// render anything and does NOT wire the FlatList itself — it returns the
-// props for a consumer to attach (the example app's wiring is TASK-014).
+// usePrefetch() wires a list's viewability signal into setActiveWindow,
+// matching the established hook/context-consumption shape (useAsyncCache,
+// useProxyCacheManager). This hook does NOT render anything and does NOT wire
+// the FlatList itself — it returns the props for a consumer to attach.
 
 export interface UsePrefetchOpts extends SetActiveWindowOpts {}
 
@@ -24,20 +22,8 @@ export interface UsePrefetchOutput {
   viewabilityConfig: ViewabilityConfig;
 }
 
-// Cross-scope substrate note (mirrors the established isBusy() feature-
-// detection pattern in `src/Provider/PrefetchWindow.ts:150-160`): TASK-011's
-// `setActiveWindow` lives on `PrefetchWindow`
-// (`src/Provider/PrefetchWindow.ts:175`), reached in production only through
-// `PreCacheProvider.prefetchWindow` (`src/Provider/PreCacheProvider.ts:71`).
-// `CacheManager` (`src/ProxyCacheManager.ts`, outside this scope's
-// substrate) does not yet expose a public passthrough to that instance — its
-// `_preCache` field is private and typed to the narrower `PreCacheInterface`.
-// This hook therefore calls `setActiveWindow` through a structurally-typed,
-// feature-detected surface: it activates the moment `CacheManager` grows a
-// public `setActiveWindow` method, and degrades to a safe no-op against
-// today's `CacheManager` (matching the existing provider-missing guard
-// convention — no crash, no throw). See this round's WorkResult
-// `escalates[]` (substrate-expansion) for the follow-up.
+// `setActiveWindow` is called through a structurally-typed, feature-detected
+// surface: a manager without it makes the hook a safe no-op.
 interface PrefetchCapableCacheManager {
   setActiveWindow: (
     urls: string[],

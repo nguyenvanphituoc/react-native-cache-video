@@ -29,6 +29,8 @@ export function coreOnlyConfig(
       },
     },
     prefetch: { window: 3, concurrency: 1, runInBackground: true },
+    // the test origin is on this device
+    origin: { allowPrivateHosts: ['127.0.0.1'] },
     keyRules: [{ rule: 'dropParams', params: ['token'] }],
     logging: {
       level: 'info',

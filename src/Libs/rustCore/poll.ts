@@ -5,13 +5,7 @@ import type {
   CoreEvictionRequest,
   CoreLogEvent,
 } from '../../types/type';
-import {
-  isCacheFileName,
-  isSize,
-  LOG_LEVELS,
-  namesIn,
-  parseJson,
-} from './guards';
+import { isCacheFileName, isSize, LOG_LEVELS, parseJson } from './guards';
 
 /** Something the core did. `file` and `owner` are file names in the cache
  * folder; `owner` is the playlist file of the video the file belongs to. */
@@ -40,8 +34,6 @@ export type RustCoreReport =
 export interface RustCorePoll {
   /** 0 when the core no longer serves. */
   port: number;
-  /** Playlist files of the videos something is being fetched for. */
-  busy: string[];
   reports: RustCoreReport[];
   /** A request for the developer's policy, once per request. */
   evictionRequest?: CoreEvictionRequest;
@@ -96,7 +88,6 @@ export async function pollRustCore(): Promise<RustCorePoll | undefined> {
     }
     const poll: RustCorePoll = {
       port: answer.port,
-      busy: namesIn(answer.busy),
       reports: Array.isArray(answer.reports)
         ? answer.reports.filter(isReport)
         : [],
@@ -115,51 +106,6 @@ export async function pollRustCore(): Promise<RustCorePoll | undefined> {
     return poll;
   } catch (error) {
     return undefined;
-  }
-}
-
-/**
- * Stops the core from writing the video whose playlist file is `playlistFile`
- * (`''`: every video), with `listed` also the playlists it lists, and resolves
- * with the names of its files. The native call is made before this returns.
- * Never rejects: a core that cannot be asked names nothing.
- */
-export async function cancelInRustCore(
-  playlistFile: string,
-  listed: boolean
-): Promise<string[]> {
-  try {
-    return namesIn(
-      parseJson(await CacheVideoHttpProxy.rustCancel(playlistFile, listed))
-    );
-  } catch (error) {
-    return [];
-  }
-}
-
-/** Hands the core the totals of the parts the index lists. */
-export function saveRustCoreTotals(
-  cacheFolder: string,
-  totals: ReadonlyMap<string, number>
-): void {
-  let lines = '';
-  totals.forEach((total, path) => {
-    const name = path.slice(cacheFolder.length);
-    if (
-      path.startsWith(cacheFolder) &&
-      isCacheFileName(name) &&
-      isSize(total)
-    ) {
-      lines += `${total}\t${name}\n`;
-    }
-  });
-  if (!lines) {
-    return;
-  }
-  try {
-    CacheVideoHttpProxy.rustSaveTotals(cacheFolder, lines);
-  } catch (error) {
-    // a binary without the method cannot start the core either
   }
 }
 

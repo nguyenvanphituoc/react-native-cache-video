@@ -10,25 +10,28 @@ import {
 } from 'react-native';
 import {
   CacheManagerProvider,
-  FreePolicy,
-  LFUPolicy,
-  LFUSizePolicy,
   getServerState,
-  setDefaultCacheKeyPolicy,
   useProxyCacheManager,
 } from 'react-native-cache-video';
 import Video, { type VideoRef } from 'react-native-video';
 import { styles } from '../styles';
-import { ORIGIN, report, sleep, waitFor } from './common';
+import {
+  ORIGIN,
+  PRIVATE_HOSTS,
+  cachedFile,
+  report,
+  sleep,
+  waitFor,
+} from './common';
 
 // The Release run of `scripts/acceptance/rust-index.sh`: one step of the cache
 // index checks, started with `-RNCV_INDEX <step>` (iOS) or `rncv://index?step=<step>`
-// (Android), with `core` (the `rustPlayback` option, 0 or 1), `extractor` (1
-// sets a `urlKeyExtractor`), `policy` (free, lfu or lfusize) and `limit` (the
-// policy's capacity). The app reports what it saw to the test origin.
+// (Android), with `policy` (free: no limit, lfu: videos, lfusize: MiB) and
+// `limit`. `core` and `extractor` are only reported: the engine and the option
+// they chose are gone. The app reports what it saw to the test origin.
 //
-//   seed     the default proxy (option off) caches videos with its registry
-//   upgrade  the option on: the same videos play with no request to the origin
+//   seed     videos are cached
+//   upgrade  the next start: the same videos play with no request to the origin
 //   limit    a new video grows the cache past its limit while the JavaScript thread is blocked
 //   kill     a slow download is left running for the script to kill the process
 //   verify   the next start after the kill
@@ -85,18 +88,18 @@ export async function indexRun(): Promise<IndexArgs | null> {
       }
     }
   );
-  if (args.extractor) {
-    setDefaultCacheKeyPolicy({ urlKeyExtractor: (url) => url });
-  }
   return args;
 }
 
-const policyOf = ({ policy, limit }: IndexArgs) =>
-  policy === 'free'
-    ? new FreePolicy()
-    : policy === 'lfusize'
-    ? new LFUSizePolicy(limit)
-    : new LFUPolicy(limit);
+const configOf = ({ policy, limit }: IndexArgs) => ({
+  cache:
+    policy === 'free'
+      ? {}
+      : policy === 'lfusize'
+      ? { maxBytes: limit * 1024 * 1024 }
+      : { maxVideos: limit },
+  origin: { allowPrivateHosts: PRIVATE_HOSTS },
+});
 
 function IndexScenario({
   args,
@@ -173,10 +176,10 @@ function IndexScenario({
         if (args.step === 'seed') {
           await cacheManager.preCacheFor(mp4);
         }
-        const file = await cacheManager.getCachedFileAsync(mp4);
+        const file = await cachedFile(cacheManager, mp4);
         await play('mp4', file ?? '');
         if (args.step === 'seed') {
-          // the registry is written when the provider stops
+          // the index is written by the time the provider has stopped
           await leave();
         }
       } else if (args.step === 'limit') {
@@ -234,7 +237,7 @@ function IndexScenario({
 }
 
 export function IndexRunScreen({ args }: { args: IndexArgs }) {
-  const [policy] = React.useState(() => policyOf(args));
+  const [config] = React.useState(() => configOf(args));
   const [gone, setGone] = React.useState(false);
   const leave = React.useCallback(async () => {
     setGone(true);
@@ -244,7 +247,7 @@ export function IndexRunScreen({ args }: { args: IndexArgs }) {
     return null;
   }
   return (
-    <CacheManagerProvider rustPlayback={args.core} cachePolicy={policy}>
+    <CacheManagerProvider config={config}>
       <SafeAreaView style={styles.screen}>
         <IndexScenario args={args} leave={leave} />
       </SafeAreaView>

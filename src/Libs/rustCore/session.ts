@@ -1,21 +1,32 @@
 import { CacheVideoHttpProxy } from '../nativeProxy';
-import {
-  DEFAULT_DENYLIST_PARAMS,
-  getDefaultCacheKeyPolicy,
-} from '../../Utils/cacheKeyPolicy';
 import { coreError, fromNative } from './errors';
 import { nativeAnswer, refusal } from './native';
 import type { ParsedCoreConfig } from './config';
 
-/** The core cannot run a consumer's `urlKeyExtractor`, so JavaScript serves
- * an app that has one. */
-export function rustCoreCanServe(): boolean {
-  return !getDefaultCacheKeyPolicy()?.urlKeyExtractor;
-}
+// The query parameters of a signed address the server leaves out of its names.
+const SERVE_DENYLIST = [
+  'Expires',
+  'Signature',
+  'Key-Pair-Id',
+  'Policy',
+  'token',
+];
 
 // 128 bits as hex, what the core makes.
 const isSecret = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+
+let cacheDir: string | undefined;
+
+/** Where the cache is kept: the folder every version of this library used, so
+ * a cache written by an earlier one is found. The core creates it. */
+export function cacheDirectory(): string {
+  if (cacheDir === undefined) {
+    const { cache } = JSON.parse(CacheVideoHttpProxy.fsDirs());
+    cacheDir = `${cache.replace(/\/$/, '')}/react-native-cache-video/`;
+  }
+  return cacheDir;
+}
 
 /** Resolves with the bound port and the secret every request to it must
  * carry; rejects when the core cannot start or gives no secret. */
@@ -23,13 +34,11 @@ export async function startRustCore(
   port: number,
   cacheFolder: string
 ): Promise<{ port: number; secret: string }> {
-  const denylist =
-    getDefaultCacheKeyPolicy()?.denylistParams ?? DEFAULT_DENYLIST_PARAMS;
   // inside an async function: a binary without the method rejects too
   const bound = await CacheVideoHttpProxy.rustServe(
     port,
     cacheFolder,
-    denylist.map((name) => `${name}\n`).join('')
+    SERVE_DENYLIST.map((name) => `${name}\n`).join('')
   );
   const secret: unknown = await CacheVideoHttpProxy.rustSecret();
   if (!isSecret(secret)) {
@@ -67,6 +76,10 @@ export async function probeRustCore(): Promise<void> {
   }
 }
 
+// The core's signing list is process-wide: once a configuration named one, a
+// later one without it puts the default back.
+let signingParamsSent = false;
+
 /**
  * Sends what the core takes from the configuration. `serving`: a caching
  * server runs (prefetch lives in it); `indexing`: the index runs (the eviction
@@ -96,8 +109,28 @@ export async function sendCoreConfig(
   if (headed.code !== 0) {
     throw refusal(headed);
   }
+  const allowed = await nativeAnswer(() =>
+    CacheVideoHttpProxy.rustAllowPrivateHosts(
+      JSON.stringify(config.allowPrivateHosts)
+    )
+  );
+  if (allowed.code !== 0) {
+    throw refusal(allowed);
+  }
+  if (config.signingParams !== undefined || signingParamsSent) {
+    const signed = await nativeAnswer(() =>
+      CacheVideoHttpProxy.rustSigningParams(
+        JSON.stringify(config.signingParams ?? [])
+      )
+    );
+    if (signed.code !== 0) {
+      throw refusal(signed);
+    }
+    signingParamsSent = true;
+  }
   if (scope.serving) {
-    const { window, concurrency, runInBackground } = config.prefetch;
+    const { window, concurrency, runInBackground, segmentCount } =
+      config.prefetch;
     const fetched = await nativeAnswer(() =>
       CacheVideoHttpProxy.rustPrefetchConfigure(
         window,
@@ -107,6 +140,14 @@ export async function sendCoreConfig(
     );
     if (fetched.code !== 0) {
       throw refusal(fetched);
+    }
+    if (segmentCount !== undefined) {
+      const counted = await nativeAnswer(() =>
+        CacheVideoHttpProxy.rustPrefetchSegmentCount(String(segmentCount))
+      );
+      if (counted.code !== 0) {
+        throw refusal(counted);
+      }
     }
   }
   if (scope.indexing) {

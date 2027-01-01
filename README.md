@@ -1,20 +1,23 @@
 # react-native-cache-video
 
 Cache video for React Native: HLS and MP4 played through a small server on `127.0.0.1` inside your app.
-**The server is a Rust core by default**: it downloads, verifies, saves and serves the video without
+**The server is a Rust core**: it downloads, verifies, saves and serves the video without
 JavaScript on the data path, while **you keep the policy**: what is evicted, what a cache key is, and what
-is logged.
+is logged. There is one engine and **one configuration**.
 
-- [x] Download and read video / HLS video from cache
+- [x] Download and read `.m3u8`, `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` and `.wmv` video from cache
 - [x] Cache policy for video, by number of videos or by bytes, with your own `chooseVictims`
-- [x] Cache policy for HLS — playlist + segments evicted as one whole asset
-- [x] HLS caching for dynamic URLs (CloudFront-signed and similar), with declarative `keyRules`
+- [x] Cache policy for HLS — a playlist and its segments are evicted together
+- [x] HLS caching for dynamic URLs (CloudFront-signed and similar), with `signingParams` and declarative `keyRules`
 - [x] Pre-caching for a list / while scrolling
-- [x] Byte-Range support for segments — see [Byte-range status](docs/hls-and-ranges.md#byte-range-status)
-- [x] Debugging: `dump()`, `status()`, `explainKey(url)` and a log ring (`logging.onLog`)
+- [x] Byte ranges, also while the file is still downloading — see [Byte-range status](docs/hls-and-ranges.md#byte-range-status)
+- [x] Debugging: `lookup(url)`, `dump()`, `status()`, `explainKey(url)` and a log ring (`logging.onLog`)
 
-> Every ticked box is covered by the jest suite. Speed figures are of virtual devices only and claim no
-> gain: see [Performance and what is not measured](docs/performance.md).
+> Every ticked box is covered by the jest suite or the core's tests. No speed or memory gain on a device is
+> claimed: see [Performance and what is not measured](docs/performance.md).
+
+**Upgrading from 0.8.1 is a breaking change.** To stay on it, pin it exactly:
+`npm install --save-exact react-native-cache-video@0.8.1`. See [Upgrading from 0.8.1](#upgrading-from-081).
 
 ## Quick start
 
@@ -36,8 +39,8 @@ import { CacheManagerProvider } from 'react-native-cache-video';
 </CacheManagerProvider>;
 ```
 
-Then resolve a playable address and give it to your player. The hook waits for the server and re-resolves
-after a restart:
+Then resolve a playable address and give it to your player. The hook waits for a starting server, at most
+2 seconds; after a restart, ask again (see [Restart events](#5-restart-events)):
 
 ```tsx
 import { useAsyncCache } from 'react-native-cache-video';
@@ -50,19 +53,30 @@ React.useEffect(() => {
 <Video source={{ uri: cachedVideoUrl }} />;
 ```
 
-`cacheManager.reverseProxyURL(url)` (from `useProxyCacheManager()`) gives the same address directly.
+`cacheManager.reverseProxyURL(url)` (from `useProxyCacheManager()`) gives the proxy address directly; for a video
+file that is already cached, `cacheManager.playableUrlFor(url)` gives the file, as the hook does.
 
-A `config` that is refused starts nothing: no server, and **no fallback to the JavaScript proxy**.
-`onConfigError` says why.
+A `config` that is refused starts nothing: no server. `onConfigError` says why.
 
+### Upgrading from 0.8.1
 
 <!-- rust-only:start -->
-### Coming from an earlier version
+**Breaking. The Rust core is the default engine**, and now the only one: a provider with no `config` runs the Rust core. The JavaScript proxy and the older native servers are gone.
 
-**The Rust core is the default engine.** A provider with no `config` runs the Rust core; the JavaScript proxy is kept only behind `config={{ legacyJsProxy: true }}`, which is **deprecated**.
-`delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` and custom policy classes are refused with `OPTION_REMOVED`: use `cache.chooseVictims`, `keyRules` and `explainKey`, `cache.onAccessBatch`, the `eviction` event of `logging.onLog`, and `cache.maxVideos` / `cache.maxBytes`. `cache.protect` lists keys that are never evicted.
-**Not measured:** nothing is measured on real phones or on the oldest supported systems, so those cells are `not accepted`; no gain is claimed. Full guide: [`docs/migration-rust-core.md`](docs/migration-rust-core.md).
+- **Removed, refused with `OPTION_REMOVED`:** `legacyJsProxy`, `delegate`, `urlKeyExtractor`, `onAccess`, `onEvict` in `config`, and the `cachePolicy`, `rustPlayback` and `devMode` properties of the provider. Use `cache.chooseVictims`, `keyRules` and `explainKey`, `cache.onAccessBatch`, the `eviction` event of `logging.onLog`, and `cache.maxVideos` / `cache.maxBytes`. `cache.protect` lists keys that are never evicted.
+- **Removed from the package:** the `FreePolicy`, `LFUPolicy`, `LFUSizePolicy` and `BridgeServer` classes and the JavaScript cache and download helpers.
+- **Changed:** `preCacheFor` resolves when the core accepts the address, not when the download ends.
+- **Your cache is kept:** what 0.8.1 wrote is still served.
+- **Not measured:** nothing is measured on real phones or on the oldest supported systems, and no gain is claimed.
 <!-- rust-only:end -->
+
+The full list is in the [migration guide](docs/migration-rust-core.md). To stay on the old version, pin it:
+
+```sh
+npm install --save-exact react-native-cache-video@0.8.1
+# or
+yarn add --exact react-native-cache-video@0.8.1
+```
 
 ### Upgrading from 0.7.x
 
@@ -139,17 +153,22 @@ In a React Native CLI app (the Expo config plugin does this for an Expo app):
 that stored a proxy address resolves it again after each start (ask `reverseProxyURL` again; do not store its
 answer). Such an address from an earlier version is answered 403.
 
-**Security.** The Rust core listens on loopback only and refuses every request that lacks its secret; the
-JavaScript proxy (`legacyJsProxy`) has no authentication. Cached files are not encrypted. See [`docs/security.md`](docs/security.md).
+**Security.** The Rust core listens on loopback only and refuses every request that lacks its secret. It also
+refuses private origins, except the hosts you list in `origin.allowPrivateHosts`. Cached files are not
+encrypted. See [`docs/security.md`](docs/security.md).
+
+**How the core is laid out** (contributors): `rust/src/model`, `rust/src/view`, `rust/src/controller` and
+`rust/src/ffi`, see [`docs/architecture.md`](docs/architecture.md#the-cores-layout).
 
 ## Usage
 
 [react-native-video](https://github.com/react-native-video/react-native-video.git) plays the address. Run the
 [example](example/) folder (one video in detail, and a list). Every option: [`docs/configuration.md`](docs/configuration.md).
 
-### 1. Simple — no provider
+### 1. One video — `useAsyncCache`
 
-No HLS caching here (use the provider). Clear the cache folder via `cacheManager.cacheFolder` from `useProxyCacheManager`.
+Call it under a `CacheManagerProvider`. Without one it gives back the origin address, warns `PROVIDER_MISSING`
+and caches nothing. Empty the cache with `cacheManager.clearCache()` from `useProxyCacheManager`.
 
 ```js
 import { useAsyncCache } from 'react-native-cache-video';
@@ -162,34 +181,26 @@ React.useEffect(() => {
 <Video source={{ uri: cachedVideoUrl }} />;
 ```
 
-### 2. With provider — managed cache and eviction policy
-
-Create a policy once (`useRef`, or a module-level instance) so re-renders don't reset it.
+### 2. With provider — a bounded cache
 
 ```js
-<CacheManagerProvider cachePolicy={policyInstance}>{/* your component */}</CacheManagerProvider>;
-
-// or, the same bound written as the core's own configuration
 <CacheManagerProvider config={{ cache: { maxVideos: 5 } }}>{/* your component */}</CacheManagerProvider>;
 ```
 
-The props `cachePolicy` and `devMode` are in [Provider props](docs/configuration.md#provider-props).
+`config`, `onConfigError` and `children` are the [provider properties](docs/configuration.md#provider-properties).
+The provider applies `config` when it mounts and again, as a whole, when the property changes.
 
-### 3. Size-bounded eviction for HLS — `LFUSizePolicy`
+### 3. Size-bounded eviction for HLS — `maxBytes`
 
-`LFUPolicy` counts *entries*, which is meaningless for HLS: one playlist plus a hundred segments is one video
-but a hundred files. `LFUSizePolicy` bounds the cache by **bytes** (the constructor takes **megabytes**) and
-evicts an HLS asset as a whole (playlist + every registered segment):
+`maxVideos` counts entries; `maxBytes` bounds what the cache holds. A playlist and its segments are counted
+together and evicted together, but an HLS video can be more than one entry: a master playlist and each variant
+played count as separate entries. With a small `maxVideos`, an adaptive video you watched recently can already
+have stopped playing offline, so raise the number or use `maxBytes`.
 
 ```js
-const policy = React.useRef(new LFUSizePolicy(500)).current; // capacity in MB
-<CacheManagerProvider cachePolicy={policy}>{children}</CacheManagerProvider>;
-
-// the same bound as the core's own configuration (500 MB, in bytes)
+// 500 MB, in bytes
 <CacheManagerProvider config={{ cache: { maxBytes: 500 * 1024 * 1024 } }}>{children}</CacheManagerProvider>;
 ```
-
-With the Rust core, `cachePolicy` is read only when the provider has no `config` and no `rustPlayback`; otherwise set `config.cache`.
 
 ### 4. Pre-caching a list while scrolling — `usePrefetch`
 
@@ -212,7 +223,12 @@ const { currentIndex, onViewableItemsChanged, viewabilityConfig } = usePrefetch(
 ```
 
 Without the hook: `cacheManager.setActiveWindow(urls, currentIndex, { ahead: 3, behind: 1, segmentCount: 2 })`.
-The options are in [Prefetch window options](docs/configuration.md#prefetch-window-options).
+The options are in [Prefetch window options](docs/configuration.md#prefetch-window-options). Keep `urls` the same
+array between renders. The core keeps `prefetch.window` videos of the window it is sent (3 by default), the nearest
+first, so raise it to keep the 5 videos this example asks for: `config={{ prefetch: { window: 5 } }}`.
+
+`preCacheFor` and `preCacheForList` resolve when the core accepts the address, not when the download ends. Ask
+`cacheManager.lookup(url)` or `getCachedFileAsync(url)` for what is there.
 
 ### 5. Restart events
 
@@ -235,8 +251,8 @@ React.useEffect(() => {
 
 The cache identity is the URL's **host + path + non-signing query params**, so a re-signed CloudFront URL hits
 the same cache entry. `Expires`, `Signature`, `Key-Pair-Id`, `Policy`, `token` and `X-Amz-*` are stripped by
-default. To change this with the Rust core, give **`keyRules`** (plain JSON, applied in order) and check the
-result with `explainKey`:
+default (`signingParams` sets that list). To change the key further, give **`keyRules`** (plain JSON, applied in
+order) and check the result with `explainKey`:
 
 ```ts
 <CacheManagerProvider config={{ keyRules: [{ rule: 'dropParams', params: ['session'] }] }}>
@@ -263,8 +279,8 @@ The Rust core calls the origin itself, so your `axios` configuration, intercepto
 >
 ```
 
-Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again; `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
-**Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too. Not available with `legacyJsProxy`.
+Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again: only the options you name change, and `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
+**Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too.
 
 ## Documentation
 

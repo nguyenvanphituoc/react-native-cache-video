@@ -6,7 +6,11 @@ export const useIsForeground = (): boolean => {
 
   useEffect(() => {
     const onChange = (state: AppStateStatus): void => {
-      setIsForeground(state === 'active');
+      // iOS is `inactive` under Control Center, the app switcher or a system
+      // dialog, with the app still running: only `background` leaves it.
+      if (state === 'active' || state === 'background') {
+        setIsForeground(state === 'active');
+      }
     };
     const listener = AppState.addEventListener('change', onChange);
     return () => listener.remove();

@@ -1,26 +1,39 @@
 import * as React from 'react';
-import { ImageBackground, StyleSheet } from 'react-native';
-import { useAsyncCache, useIsForeground } from 'react-native-cache-video';
+import { DeviceEventEmitter, ImageBackground, StyleSheet } from 'react-native';
+import {
+  HLS_CACHING_RESTART,
+  useAsyncCache,
+  useIsForeground,
+} from 'react-native-cache-video';
 import Video from 'react-native-video';
 
-function Component(
-  { uri, thumb }: { uri: string; thumb: string },
-  ref: React.Ref<unknown> | undefined
-) {
+// One row of the list: it plays while it is the visible one.
+function VideoItem({
+  uri,
+  thumb,
+  active,
+}: {
+  uri: string;
+  thumb: string;
+  active: boolean;
+}) {
   const { setVideoPlayUrlBy, cachedVideoUrl } = useAsyncCache();
-  const [shouldDisplay, setDisplay] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
   const isForeground = useIsForeground();
 
-  React.useImperativeHandle(ref, () => ({
-    setDisplay: (display: boolean) => {
-      if (display) {
-        setVideoPlayUrlBy(uri);
-      } else {
-        setDisplay(false);
-        setVideoPlayUrlBy(undefined);
-      }
-    },
-  }));
+  React.useEffect(() => {
+    if (!active) {
+      setLoaded(false);
+      setVideoPlayUrlBy(undefined);
+      return;
+    }
+    setVideoPlayUrlBy(uri);
+    // a server that starts again has another address
+    const listener = DeviceEventEmitter.addListener(HLS_CACHING_RESTART, () => {
+      setVideoPlayUrlBy(uri);
+    });
+    return () => listener.remove();
+  }, [active, uri, setVideoPlayUrlBy]);
 
   return (
     <ImageBackground
@@ -32,15 +45,12 @@ function Component(
       {cachedVideoUrl && (
         <Video
           ignoreSilentSwitch="ignore"
-          style={shouldDisplay ? styles.fill : styles.hidden}
+          style={loaded ? styles.fill : styles.hidden}
           resizeMode="cover"
           paused={!isForeground}
-          onLoad={() => setDisplay(true)}
-          //
-          source={{
-            // uri: uri,
-            uri: cachedVideoUrl,
-          }}
+          repeat
+          onLoad={() => setLoaded(true)}
+          source={{ uri: cachedVideoUrl }}
         />
       )}
     </ImageBackground>
@@ -52,4 +62,4 @@ const styles = StyleSheet.create({
   hidden: { flex: 1, opacity: 0 },
 });
 
-export default React.forwardRef(Component);
+export default VideoItem;

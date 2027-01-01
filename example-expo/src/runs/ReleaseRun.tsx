@@ -10,20 +10,33 @@ import {
 } from 'react-native';
 import {
   CacheManagerProvider,
-  LFUPolicy,
   getServerState,
   RNCV_CACHE_STATUS,
   useProxyCacheManager,
 } from 'react-native-cache-video';
 import Video, { type VideoRef } from 'react-native-video';
 import { styles } from '../styles';
-import { ORIGIN, report, sleep, waitFor } from './common';
+import {
+  ORIGIN,
+  PRIVATE_HOSTS,
+  cachedFile,
+  listedFiles,
+  report,
+  sleep,
+  waitFor,
+} from './common';
 
 // The Release run of `scripts/acceptance/rust-cells.sh`: the app plays and
 // seeks the local test videos by itself and reports what it saw to the test
 // origin. It starts when the app is launched with `-RNCV_RUN 1` (iOS) or opened
-// with `rncv://run` (Android). `-RNCV_CORE 0` or `?core=0` runs it with the
-// option off, which the run must not accept.
+// with `rncv://run` (Android). There is one engine: `-RNCV_CORE 0` or `?core=0`
+// only changes what the run reports, which the script must not accept.
+
+// room for every video of the run, so nothing is evicted under it
+const CONFIG = {
+  cache: { maxVideos: 20 },
+  origin: { allowPrivateHosts: PRIVATE_HOSTS },
+};
 
 export type Run = { core: boolean };
 
@@ -124,6 +137,8 @@ function Scenario({ core }: Run) {
       await cacheManager.clearCache();
       await report({ step: 'cleared' });
       await cacheManager.preCacheFor(ts);
+      // the playlist and the first three segments
+      await listedFiles(cacheManager, ts, 4);
       await report({ step: 'prefetched' });
       await play('after-prefetch', playlist('ts/index.m3u8'));
       await cacheManager.removeCachedVideo(ts);
@@ -138,7 +153,7 @@ function Scenario({ core }: Run) {
 
       const mp4 = `${ORIGIN}/video.mp4`;
       await cacheManager.preCacheFor(mp4);
-      const file = await cacheManager.getCachedFileAsync(mp4);
+      const file = await cachedFile(cacheManager, mp4);
       await play('mp4', file ?? '');
 
       for (const [source, address] of [
@@ -191,13 +206,8 @@ function Scenario({ core }: Run) {
 }
 
 export function ReleaseRun({ core }: Run) {
-  // room for every video of the run, so nothing is evicted under it
-  const lfuPolicyRef = React.useRef(new LFUPolicy(20));
   return (
-    <CacheManagerProvider
-      rustPlayback={core}
-      cachePolicy={lfuPolicyRef.current}
-    >
+    <CacheManagerProvider config={CONFIG}>
       <SafeAreaView style={styles.screen}>
         <Scenario core={core} />
       </SafeAreaView>

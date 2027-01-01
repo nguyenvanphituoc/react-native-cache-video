@@ -24,7 +24,6 @@ export async function coreOnlyRequested(): Promise<CoreOnlyRun | null> {
       step === 'verify' || step === 'roundtrip' || step === 'perf'
         ? step
         : 'main',
-    engine: value('engine') === 'js' ? 'js' : 'core',
     removed: value('removed') === '1',
     busy: value('busy') === '1',
   };

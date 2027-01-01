@@ -3,11 +3,34 @@ on:
   push:
     branches:
       - main
+      - release/1.0
   pull_request:
     branches:
       - main
+      - release/1.0
 
 jobs:
+  # The shared Rust core. macOS: its Apple half builds against Apple's system
+  # libraries. `scripts/lint/ci-check.mjs` fails when this job can no longer
+  # fail a run.
+  test-rust:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Run Rust core tests
+        working-directory: rust
+        run: cargo test
+
   lint:
     runs-on: ubuntu-latest
     steps:

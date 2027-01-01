@@ -1,11 +1,12 @@
-import React, { createContext, useEffect, useState } from 'react';
+import * as React from 'react';
+import { createContext, useEffect, useState } from 'react';
 
-import { CacheManager, indexPlanOf } from '../ProxyCacheManager';
-import { coreError } from '../Libs/rustCore';
+import { CacheManager } from '../ProxyCacheManager';
+import { warnProviderMissing } from '../CacheManagerParts/playbackUrl';
+import { isPlainObject, removedOption } from '../Libs/rustCore';
 import { useIsForeground } from './useIsForeground';
-import type { CoreConfig, MemoryCachePolicyInterface } from '../types/type';
+import type { CoreConfig } from '../types/type';
 import { portGenerate } from '../Utils/util';
-import { isMemoryCachePolicyInterface } from '../user-defined-guard';
 
 //
 /**
@@ -15,54 +16,61 @@ import { isMemoryCachePolicyInterface } from '../user-defined-guard';
  *  Note: passing undefined as a Provider value does not cause consuming components to use defaultValue.
  *  "
  */
-// N8 provider-missing marker (issue #8, round-ledger D5 — non-breaking): the
-// default context still carries a REAL CacheManager so consumers that rely on
-// it keep working, but the marker lets reverseProxyURL name PROVIDER_MISSING
-// instead of a generic warning when no <CacheManagerProvider> is mounted.
-const defaultContextCacheManager = new CacheManager(
-  'react-native-cache-video',
-  __DEV__
-);
-defaultContextCacheManager.isDefaultContext = true;
+// The manager a caller with no <CacheManagerProvider> above it reaches. It is
+// marked, so that it plays the origin, and removal, pre-cache and prefetch do
+// nothing; the first such call of any kind warns PROVIDER_MISSING.
+class UnprovidedCacheManager extends CacheManager {
+  constructor() {
+    super();
+    // no provider starts it: nothing waits for its server
+    this._state.released = true;
+  }
+
+  override async clearCache() {
+    warnProviderMissing(this._state);
+  }
+
+  override async removeCachedVideo() {
+    warnProviderMissing(this._state);
+  }
+
+  override async preCacheFor(url: string) {
+    warnProviderMissing(this._state);
+    return url;
+  }
+
+  override async preCacheForList() {
+    warnProviderMissing(this._state);
+  }
+
+  override setActiveWindow() {
+    warnProviderMissing(this._state);
+    return undefined;
+  }
+}
+
+// Built at its first use: importing the package builds no manager.
+let unprovided: CacheManager | undefined;
 
 export const CacheManagerContext = createContext<{
   cacheManager: CacheManager;
 }>({
-  cacheManager: defaultContextCacheManager,
+  get cacheManager() {
+    if (!unprovided) {
+      unprovided = new UnprovidedCacheManager();
+      unprovided.isDefaultContext = true;
+    }
+    return unprovided;
+  },
 });
 CacheManagerContext.displayName = Symbol('CacheManagerContext').toString();
 
-// What a provider with no `config` and no `rustPlayback` runs with: the core is
-// the default engine (REQ-16). One object, so the effects below do not rerun.
+// What a provider with no `config` runs with. One object, so the effects below
+// do not rerun.
 const DEFAULT_CONFIG: CoreConfig = {};
 
-type PolicyConfig = { config: CoreConfig; refusal?: Error };
-
-// With the core as engine and no `config`, the three built-in policies stand for
-// the core's limits (REQ-16.7, 16.8); any other policy class is refused (16.9).
-function configOfPolicy(policy: MemoryCachePolicyInterface): PolicyConfig {
-  const plan = indexPlanOf(policy);
-  if (plan === undefined) {
-    return {
-      config: {},
-      refusal: coreError(
-        'OPTION_REMOVED',
-        'cachePolicy: a custom policy class was removed: the Rust core cannot run it. Use a built-in policy, `config.cache.maxVideos` / `maxBytes` and `chooseVictims`: see docs/migration-rust-core.md, or set config.legacyJsProxy: true (deprecated).',
-        { field: 'cachePolicy', migration: 'docs/migration-rust-core.md' }
-      ),
-    };
-  }
-  if (plan.policy === 1) {
-    return { config: { cache: { maxVideos: plan.capacity } } };
-  }
-  if (plan.policy === 2) {
-    return { config: { cache: { maxBytes: plan.capacity } } };
-  }
-  console.log(
-    'react-native-cache-video: FreePolicy is no limit: the cache is not bounded. Use LFUPolicy, LFUSizePolicy or config.cache to bound it.'
-  );
-  return { config: {} };
-}
+// Properties the provider had: one with any value but `undefined` is refused.
+const REMOVED_PROPS = ['cachePolicy', 'rustPlayback', 'devMode'];
 
 type Handlers = {
   chooseVictims?: NonNullable<CoreConfig['cache']>['chooseVictims'];
@@ -79,19 +87,10 @@ const handlersOf = (config: CoreConfig): Handlers => ({
 // A config written inline is a new object at every render. What the core needs
 // to hear again is only its data, so the data is compared by value and a change
 // of a function alone is not one: the functions the core was given call the
-// latest ones through `latest`. Returns `undefined` when the config cannot be
-// compared (the legacy engine, a removed option, a value JSON cannot hold), and
-// then the object itself is used, as before.
-function signatureOf(config: CoreConfig): string | undefined {
-  if (
-    config.legacyJsProxy ||
-    'delegate' in config ||
-    'urlKeyExtractor' in config ||
-    'onAccess' in config ||
-    'onEvict' in config
-  ) {
-    return undefined;
-  }
+// latest ones through `latest`. A refused config is compared the same way, so
+// it is reported once. Returns `undefined` when the value cannot be compared (a
+// value JSON cannot hold), and then the object itself is used.
+function signatureOf(config: unknown): string | undefined {
   try {
     return JSON.stringify(config, (_key, value) =>
       typeof value === 'function' ? '[function]' : value
@@ -101,12 +100,18 @@ function signatureOf(config: CoreConfig): string | undefined {
   }
 }
 
+// Only what is an object is copied: a copy of anything else would look like one
+// and pass the check it has to fail.
 function withStableHandlers(
   config: CoreConfig,
   latest: { current: Handlers }
 ): CoreConfig {
+  // as unknown: the check must not narrow the config's own type
+  if (!isPlainObject(config as unknown)) {
+    return config;
+  }
   const stable: CoreConfig = { ...config };
-  if (config.cache) {
+  if (isPlainObject(config.cache)) {
     stable.cache = { ...config.cache };
     if (config.cache.chooseVictims) {
       stable.cache.chooseVictims = (candidates, request) =>
@@ -145,52 +150,20 @@ function reportRefusal(
   );
 }
 
-export const CacheManagerProvider = ({
-  cachePolicy,
-  devMode = true,
-  rustPlayback,
-  config: givenConfig,
-  onConfigError,
-  children,
-}: {
-  cachePolicy?: MemoryCachePolicyInterface;
-  devMode?: boolean;
-  /** HLS is downloaded, saved and served by the Rust core, unless the app
-   * has a `urlKeyExtractor`. Its downloads use their own client: no app
-   * interceptors, system proxy, certificate pinning or cookies. Ignored when
-   * `config` is given. */
-  rustPlayback?: boolean;
-  /** The one configuration object. With it the Rust core is the engine
-   * (`legacyJsProxy: true` keeps the deprecated JavaScript proxy), and
-   * `cachePolicy` and `rustPlayback` do not apply to the core. A refused
-   * `config` starts nothing: no server, and no fallback to the JavaScript
-   * proxy. */
+export const CacheManagerProvider = (props: {
+  /** The one configuration object; the Rust core is the engine. A refused
+   * `config` starts nothing. */
   config?: CoreConfig;
-  /** Told why `config` was refused: `CONFIG_INVALID`, `OPTION_REMOVED`,
-   * `CORE_MISSING`, `CORE_INIT_FAILED`, `ENGINE_CONFLICT`. */
+  /** Told why `config`, or a removed property, was refused: `CONFIG_INVALID`,
+   * `OPTION_REMOVED`, `CORE_MISSING`, `CORE_INIT_FAILED`. */
   onConfigError?: (error: Error & { code: string; field?: string }) => void;
   children: any;
 }) => {
-  // No `config` and no `rustPlayback`: the core is the default engine.
-  // A `cachePolicy` given with them is read once per policy object.
-  const [derived] = useState(() => ({
-    policy: undefined as unknown,
-    value: undefined as PolicyConfig | undefined,
-  }));
-  let config = givenConfig;
-  let refusal: Error | undefined;
-  if (givenConfig === undefined && rustPlayback === undefined) {
-    if (isMemoryCachePolicyInterface(cachePolicy)) {
-      if (derived.policy !== cachePolicy || !derived.value) {
-        derived.policy = cachePolicy;
-        derived.value = configOfPolicy(cachePolicy);
-      }
-      config = derived.value.config;
-      refusal = derived.value.refusal;
-    } else {
-      config = DEFAULT_CONFIG;
-    }
-  }
+  const { config: givenConfig, onConfigError, children } = props;
+  const removed = REMOVED_PROPS.find(
+    (name) => (props as Record<string, unknown>)[name] !== undefined
+  );
+  let config = givenConfig === undefined ? DEFAULT_CONFIG : givenConfig;
   // The same data gives the same object, whatever the identity of the config
   // the parent wrote (see `signatureOf`).
   // Mutable holders in state: the provider's tests give it two hooks only.
@@ -200,82 +173,65 @@ export const CacheManagerProvider = ({
   const [stableConfig] = useState<{
     current?: { signature: string; config: CoreConfig };
   }>(() => ({}));
-  if (config !== undefined && !refusal) {
+  if (isPlainObject(config)) {
     latestHandlers.current = handlersOf(config);
-    const signature = signatureOf(config);
-    if (signature !== undefined) {
-      if (stableConfig.current?.signature !== signature) {
-        stableConfig.current = {
-          signature,
-          config: withStableHandlers(config, latestHandlers),
-        };
-      }
-      config = stableConfig.current.config;
+  }
+  const signature = signatureOf(config);
+  if (signature !== undefined) {
+    if (stableConfig.current?.signature !== signature) {
+      stableConfig.current = {
+        signature,
+        config: withStableHandlers(config, latestHandlers),
+      };
     }
+    config = stableConfig.current.config;
   }
   // Built once, on the first render only (a lazy useState initializer).
   // `useRef(new CacheManager(...))` constructed a manager on EVERY render
-  // (React discards all but the first), and each throwaway manager's
-  // BridgeServer constructor stopped the live native server in devMode
+  // (React discards all but the first), and one manager owns the native server
   // (IOC-03, IOC-08).
-  const [cacheManager] = useState(
-    () => new CacheManager('react-native-cache-video', devMode)
-  );
-  // The result of the last `configure`: the server starts after it, and only
-  // when it passed. A mutable holder in state: no hook beyond the two in use.
+  const [cacheManager] = useState(() => new CacheManager());
+  // `done`: the result of the last `configure`; the server starts when it
+  // passed. `start`: set while the app is in the foreground, so that a config
+  // accepted after a refused one still starts the server.
   const [configured] = useState(() => ({
     done: undefined as Promise<boolean> | undefined,
+    start: undefined as (() => void) | undefined,
+    // a `config` was given: one taken away is the defaults again
+    given: false,
   }));
   //
   const isForeground = useIsForeground();
-  // What the effects below depend on of `config`: given or not, and the flag.
-  const hasConfig = config !== undefined;
-  const legacyFlag = config?.legacyJsProxy;
 
   useEffect(() => {
-    if (config === undefined) {
+    // A refused update leaves the configuration in force, and its server.
+    const inForce = configured.done ?? Promise.resolve(false);
+    if (removed) {
+      // refused: nothing starts
+      configured.done = inForce;
+      reportRefusal(
+        removedOption(
+          removed,
+          `the ${removed} property of <CacheManagerProvider>`
+        ),
+        onConfigError
+      );
       return;
     }
-    if (refusal) {
-      // refused: nothing starts, and no fallback to the JavaScript proxy
-      configured.done = Promise.resolve(false);
-      reportRefusal(refusal, onConfigError);
-      return;
-    }
-    configured.done = cacheManager.configure(config).then(
-      () => true,
+    configured.given ||= givenConfig !== undefined;
+    configured.done = cacheManager.configure(config, configured.given).then(
+      () => {
+        configured.start?.();
+        return true;
+      },
       (error) => {
         reportRefusal(error, onConfigError);
-        return false;
+        return inForce;
       }
     );
     // The handler is read when the configuration changes, not before.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheManager, config, configured, refusal]);
-
-  useEffect(() => {
-    const server = cacheManager;
-    // check with user define type guard to avoid undefined
-    // apply cache policy that implement MemoryCachePolicyInterface
-
-    if (
-      isMemoryCachePolicyInterface(cachePolicy) &&
-      (config === undefined || config.legacyJsProxy === true)
-    ) {
-      // Known before the policy is: with the Rust core's index to own the
-      // folder at the start, no JavaScript registry is built (nor loaded).
-      if (config === undefined) {
-        server.rustPlayback = rustPlayback === true;
-      }
-      server.enableMemoryCache(cachePolicy);
-    }
-
-    return () => {
-      server.disableMemoryCache();
-    };
-    // `config` matters here only as: given or not, and the legacy flag.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheManager, cachePolicy, rustPlayback, hasConfig, legacyFlag]);
+  }, [cacheManager, config, configured, removed]);
 
   // The core is told when the app goes to the background and when it returns.
   useEffect(() => {
@@ -293,17 +249,18 @@ export const CacheManagerProvider = ({
       // RNCV_HLS_CACHING_RESTART is emitted by the CacheManager itself when
       // (and only when) the native start CONFIRMS the bind — with the ACTUAL
       // bound port, never a timer-guessed one (UC-ObserveReadiness INV-03).
-      if (config === undefined) {
-        server.rustPlayback = rustPlayback === true;
-        server.enableBridgeServer(port).catch(() => {});
-      } else {
-        (configured.done ?? Promise.resolve(false)).then((passed) => {
-          if (passed && !cancelled) {
-            server.enableBridgeServer(port).catch(() => {});
-          }
-        });
-      }
-    } else if (!isForeground) {
+      const start = () => {
+        if (!cancelled && server.serverState.status === 'idle') {
+          server.enableBridgeServer(port).catch(() => {});
+        }
+      };
+      configured.start = start;
+      configured.done?.then((passed) => {
+        if (passed) {
+          start();
+        }
+      });
+    } else {
       // named stop cause → reverseProxyURL warns APP_BACKGROUNDED, not the
       // generic not-started reason (UC-ResolvePlaybackUrl step 3, issue #8)
       server.disableBridgeServer('backgrounded');
@@ -311,12 +268,10 @@ export const CacheManagerProvider = ({
 
     return () => {
       cancelled = true;
+      configured.start = undefined;
       server.disableBridgeServer();
     };
-    // `config` only decides whether to wait for it: a new object is applied by
-    // the effect above and does not restart the server.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheManager, isForeground, rustPlayback, hasConfig]);
+  }, [cacheManager, configured, isForeground]);
 
   return (
     <CacheManagerContext.Provider

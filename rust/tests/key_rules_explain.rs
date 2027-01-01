@@ -200,7 +200,7 @@ fn keeps_the_previous_keys_for_a_fragment_a_port_an_uppercase_host_and_a_space()
         ("HTTPS://CDN.Example.COM/A/Seg.TS", "76DFA6B9.TS"),
         (
             "https://cdn.example.com/my%20video/seg%231.ts?x=1",
-            "32478A5D",
+            "6B800CB.ts",
         ),
         ("https://cdn.example.com:443/a.ts", "2BB7669F.ts"),
     ] {

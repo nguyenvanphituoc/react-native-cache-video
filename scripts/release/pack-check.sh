@@ -24,6 +24,8 @@ CORE_TEXT="rncv-core: origin certificate refused"
 ABIS="armeabi-v7a arm64-v8a x86 x86_64"
 IOS_SLICES="ios-arm64 ios-arm64_x86_64-simulator"
 VERIFIER_CLASS="org/rustls/platformverifier/CertificateVerifier.class"
+# the old native servers and downloads, by file name or by what a file says
+REMOVED_CODE='GCDWebServer|nanohttpd|downloadToFile|httpServerResponseReceived'
 FAILURES=0
 WORK=""
 trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
@@ -35,9 +37,34 @@ fail() {
 
 pass() { printf 'PASS pack %s\n' "$1"; }
 
+# no verdict: what cannot be inspected is never a pass
+cannot() {
+  echo "NOT RUN pack: $1"
+  exit 2
+}
+
+# inspect_tarball <the packed file> <folder to unpack it into>
+inspect_tarball() {
+  mkdir -p "$2" && tar -xzf "$1" -C "$2" || cannot "the package cannot be unpacked"
+  inspect "$2/package"
+}
+
 # inspect <the unpacked package folder>
 inspect() {
-  local root="$1" abi slice lib entries bad
+  local root="$1" abi slice lib entries bad names texts
+  [ -d "$root" ] || cannot "there is no package folder to inspect"
+
+  names="$(cd "$root" && find . | grep -iE "$REMOVED_CODE")"
+  texts="$(cd "$root" && grep -rliaE "$REMOVED_CODE" .)"
+  # 1 is "no match"; more is a file that was not read
+  [ $? -le 1 ] || cannot "a file of the package cannot be read"
+  bad="$(printf '%s\n%s\n' "$names" "$texts" | grep . | sort -u | head -5)"
+  if [ -n "$bad" ]; then
+    fail removed-code REMOVED_CODE "the package still holds the old servers or downloads: $(echo $bad)"
+  else
+    pass "no removed server or download code"
+  fi
+
   for abi in $ABIS; do
     lib="$root/rust/dist/android/jniLibs/$abi/librncv_core.so"
     if [ ! -s "$lib" ]; then
@@ -112,9 +139,7 @@ contents() {
     exit 2
   }
   unpacked="$work/unpacked"
-  mkdir -p "$unpacked"
-  tar -xzf "$tarball" -C "$unpacked" || exit 2
-  inspect "$unpacked/package"
+  inspect_tarball "$tarball" "$unpacked"
   size="download $(stat -f %z "$tarball") bytes, unpacked $(du -sk "$unpacked/package" | cut -f1) KiB, $(basename "$tarball")"
   echo "$size" | tee "$REPO/artifacts/release/pack-size.txt"
   echo "$(tar -tzf "$tarball" | wc -l | tr -d ' ') entries" | tee -a "$REPO/artifacts/release/pack-size.txt"
@@ -147,12 +172,27 @@ fake() {
   done
 }
 
+# expect_not_run <name> <command that inspects>: exit 2 and no verdict
+expect_not_run() {
+  local name="$1" output status
+  shift
+  output="$("$@" 2>/dev/null)"
+  status=$?
+  if [ "$status" = 2 ] && grep -q '^NOT RUN' <<<"$output"; then
+    pass "self-test: $name"
+  else
+    fail self-test WRONG_EXIT "$name: exit $status, not 2"
+  fi
+}
+
 # expect <name> <pass|fail> <text a FAIL line must hold> <folder>
 expect() {
   local output status=0 before=$FAILURES
-  output="$(inspect "$4")"
+  output="$(inspect "$4")" || status=2
   grep -q '^FAIL' <<<"$output" && status=1
-  if [ "$status" = 0 ] && [ "$2" = fail ]; then
+  if [ "$status" = 2 ]; then
+    fail self-test WRONG_EXIT "$1: the package could not be inspected"
+  elif [ "$status" = 0 ] && [ "$2" = fail ]; then
     fail self-test WRONG_EXIT "$1: the inspection passed a package that is wrong"
   elif [ "$status" = 1 ] && [ "$2" = pass ]; then
     printf '%s\n' "$output" | grep '^FAIL'
@@ -197,6 +237,25 @@ self_test() {
   fake "$work/f"
   echo "empty" >"$work/f/rust/dist/ios/RncvCore.xcframework/ios-arm64/librncv_core.a"
   expect "a library without the core's code" fail NOT_THE_CORE "$work/f"
+
+  fake "$work/g"
+  mkdir -p "$work/g/ios/GCDWebServer"
+  echo x >"$work/g/ios/GCDWebServer/LICENSE"
+  expect "a file list that names the old iOS server" fail REMOVED_CODE "$work/g"
+
+  local word
+  for word in GCDWebServer org.nanohttpd:nanohttpd NanoHTTPD downloadToFile httpServerResponseReceived; do
+    fake "$work/h"
+    echo "// $word" >>"$work/h/lib/commonjs/index.js"
+    expect "a file that holds $word" fail REMOVED_CODE "$work/h"
+  done
+
+  echo "not a tarball" >"$work/broken.tgz"
+  expect_not_run "a package that cannot be unpacked" inspect_tarball "$work/broken.tgz" "$work/i"
+  expect_not_run "a package folder that is not there" inspect "$work/absent"
+  fake "$work/j"
+  chmod 000 "$work/j/lib/commonjs/index.js"
+  expect_not_run "a package with a file that cannot be read" inspect "$work/j"
 }
 
 case "${1:-}" in

@@ -12,11 +12,13 @@ crate-type = ["lib"]
 
 [features]
 # Lets the core fetch from the loopback address, for the tests and for app builds
-# that check it against a test origin. A shipped core is built without it, and
+# that check it against a test origin, and lets a test name a certificate
+# authority of its own to trust. A shipped core is built without it, and
 # scripts/release/pack-check.sh refuses one that was.
 local-origins = []
 
 [dependencies]
+flate2 = "~1.1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -36,6 +38,8 @@ core-foundation-sys = "0.8"
 [dev-dependencies]
 # The tests' origins are on the development machine.
 rncv_core = { path = ".", features = ["local-origins"] }
+# The peak memory of the test process.
+libc = "0.2"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 serde_json = "1"
 

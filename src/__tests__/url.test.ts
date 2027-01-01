@@ -84,12 +84,14 @@ describe('URL setters and searchParams', () => {
     expect(u.search).toBe('?y=2+3');
   });
 
-  it('round-trips an origin address through reverseProxyURL and getOriginURL', () => {
-    const { reverseProxyURL, getOriginURL } = require('../Utils/util');
-    const origin = 'https://cdn.example.com/v/a.m3u8?sig=a%2Bb&t=1 2';
-    const proxied = reverseProxyURL(origin, 9000, 'secret');
-    const path = proxied.replace('http://127.0.0.1:9000', '');
-    expect(getOriginURL(path, 9000)).toBe(origin);
+  it.each([
+    'https://cdn.example.com/v/a.m3u8?sig=a%2Bb&t=1 2',
+    'https://cdn.example.com/v/a.m3u8?title=100%25',
+    'https://cdn.example.com/v/my%20clip.m3u8?q=a%26b',
+  ])('round-trips the origin %s through reverseProxyURL', (origin) => {
+    const { reverseProxyURL } = require('../Utils/util');
+    const proxied = new URL(reverseProxyURL(origin, 9000, 'secret'));
+    expect(proxied.searchParams.get('__hls_origin_url')).toBe(origin);
   });
 });
 

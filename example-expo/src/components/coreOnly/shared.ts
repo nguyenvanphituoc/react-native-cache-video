@@ -9,8 +9,6 @@ export const BUSY_MS = 6000;
 
 export type CoreOnlyRun = {
   step: 'main' | 'verify' | 'roundtrip' | 'perf';
-  /** perf only: the engine that serves, the core or the JavaScript proxy */
-  engine: 'core' | 'js';
   removed: boolean;
   busy: boolean;
 };

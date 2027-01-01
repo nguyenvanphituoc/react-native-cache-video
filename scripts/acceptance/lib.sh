@@ -112,16 +112,27 @@ ios_device() {
   printf '%s' "$udid"
 }
 
-# Install pods only when they are missing, out of step with the lock file, or
-# the lock file still names another version of this library.
+# The names of the files the library's pod takes: `pod install` decides which
+# are compiled and whether the core is linked.
+pod_sources() {
+  (cd "$REPO" && find ./*.podspec ios rust/include rust/dist/ios -type f \
+    -not -path 'ios/build/*' 2>/dev/null | LC_ALL=C sort | md5 -q)
+}
+
+# Install pods only when they are missing, out of step with the lock file, the
+# lock file still names another version of this library, or the library has
+# other files than at the last install.
 ios_pods() {
-  local iosdir="$1" version
+  local iosdir="$1" version sources
   version=$(node -p "require('$REPO/package.json').version")
+  sources=$(pod_sources)
   if ! cmp -s "$iosdir/Podfile.lock" "$iosdir/Pods/Manifest.lock" ||
+    [ "$(cat "$iosdir/Pods/.rncv-sources" 2>/dev/null)" != "$sources" ] ||
     ! grep -q "react-native-cache-video ($version)" "$iosdir/Podfile.lock" ||
     ! grep -q "PODFILE CHECKSUM: $(shasum "$iosdir/Podfile" | cut -d' ' -f1)" "$iosdir/Podfile.lock"; then
     note "pod install"
-    (cd "$iosdir" && run_logged "$EVIDENCE/pod-install.log" pod install)
+    (cd "$iosdir" && run_logged "$EVIDENCE/pod-install.log" pod install) || return 1
+    printf '%s\n' "$sources" >"$iosdir/Pods/.rncv-sources"
   fi
 }
 

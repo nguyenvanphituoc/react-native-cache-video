@@ -8,7 +8,7 @@ const argument = (name: string, expected: string): CoreError =>
     field: name,
   });
 
-function requireText(value: unknown, name: string): string {
+export function requireText(value: unknown, name: string): string {
   if (typeof value !== 'string' || value === '') {
     throw argument(name, 'a non-empty string');
   }
@@ -18,7 +18,7 @@ function requireText(value: unknown, name: string): string {
 // Every file the core stores starts with this; `dump` lists the file name and
 // `remove` takes it, so `explainKey` answers with the same spelling.
 const CORE_FILE_PREFIX = 'react-native-cache-video-';
-const ownerKeyOf = (key: string): string =>
+export const ownerKeyOf = (key: string): string =>
   key.startsWith(CORE_FILE_PREFIX) ? key : CORE_FILE_PREFIX + key;
 
 export interface CoreExplainedKey {
