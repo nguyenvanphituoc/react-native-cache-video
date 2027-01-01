@@ -90,10 +90,18 @@ Also gone, with nothing to use instead unless a row above says so:
 
 ## Network
 
-The core downloads with its own HTTP client, and so do `preCacheFor` and prefetch, which on 0.8.1 used the
-system's. **The system's HTTP proxy is not used**, so on a network that requires one nothing is cached and an
-uncached video plays from the origin, HLS does not play. Certificate pinning set on the app's HTTP client
-(`OkHttpClientFactory`, `NSPinnedDomains`) and App Transport Security rules do not apply to the core.
+The core has no HTTP client of its own on a phone. Every request to an origin (playback, `preCacheFor`,
+prefetch) goes through `NSURLSession` on iOS and OkHttp on Android, so the app's proxy, pinning, App Transport
+Security or network security config, and OkHttp interceptors apply. See
+[The network your app set up](../README.md#the-network-your-app-set-up).
+
+What an app could notice:
+
+- An `http://` origin is refused (502) unless App Transport Security (iOS) or the network security config
+  (Android) allows it. The 0.8.1 server asked origins with the platform's client too.
+- The `User-Agent` is the platform's, unless the player or `origin.headers` gives one.
+- An OkHttp interceptor of the app that adds credentials adds them to video requests too, on every host.
+- A name that resolves to a private address among public ones is refused.
 
 ## Behaviour that changed
 
@@ -134,7 +142,7 @@ For contributors: the core is one Rust crate, and every file but `lib.rs` is in 
 
 | Folder | Holds | May use |
 |---|---|---|
-| `rust/src/model` | downloads, index, prefetch, keys, origin client and guard | itself |
+| `rust/src/model` | downloads, index, prefetch, keys, origin policy and guard, the transport port | itself |
 | `rust/src/view` | the HTTP answers, playlists and the JSON handed to the app | the model |
 | `rust/src/controller` | request handling and the calls from the app | model and view |
 | `rust/src/ffi` | the C interface (iOS) and JNI (Android) | the controllers |

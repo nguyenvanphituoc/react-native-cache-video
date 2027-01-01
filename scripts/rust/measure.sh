@@ -10,7 +10,7 @@
 #   ios/baseline.app      ios/with-core.app       (iphoneos, arm64)
 #
 # Android: the native libraries of the processor type plus everything that is not
-# a native library (the verifier's dex, resources), uncompressed. iOS: all files
+# a native library (dex, resources), uncompressed. iOS: all files
 # of the app, with its executable stripped.
 #
 # Exit 0 only when every processor type is within 3 MB. A missing build, a

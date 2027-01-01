@@ -8,22 +8,17 @@ use std::task::{ready, Context, Poll};
 
 use flate2::write::MultiGzDecoder;
 use flate2::{Decompress, FlushDecompress, Status};
+use http_body_util::BodyExt;
 use hyper::body::{Body as HttpBody, Bytes, Frame};
-use hyper::http::response::Builder;
-use reqwest::header::{CONTENT_ENCODING, CONTENT_LENGTH};
-use reqwest::{Body, Method, Response, StatusCode};
+use hyper::header::{CONTENT_ENCODING, CONTENT_LENGTH};
+use hyper::{Method, StatusCode};
 
-type BoxError = Box<dyn std::error::Error + Send + Sync>;
+use super::transport::{Answer, BoxError, HopBody};
 
 /// How much of the compressed body is unpacked at a time: it bounds what one
 /// piece can grow to, at some thousand times its size.
 const STEP: usize = 4 * 1024;
 const PIECE: usize = 32 * 1024;
-
-/// Marks an answer whose body was unpacked: it ends in an error unless the
-/// compressed stream came to its own end, so its end can be trusted.
-#[derive(Clone, Copy)]
-pub(crate) struct Unpacked;
 
 enum Unpacker {
     Gzip(Box<MultiGzDecoder<Vec<u8>>>),
@@ -89,7 +84,7 @@ impl Unpacker {
 
 /// The body of an answer, with the bytes already read of it in front.
 struct Decoding {
-    source: Body,
+    source: HopBody,
     pending: Bytes,
     failed: Option<BoxError>,
     unpacker: Option<Unpacker>,
@@ -166,23 +161,25 @@ impl HttpBody for Decoding {
 }
 
 /// `answer` with its body unpacked, when it is a compressed 200 answer; any
-/// other one as it is. At most `limit` bytes come out.
-pub(super) async fn unpacked(method: &Method, mut answer: Response, limit: u64) -> Response {
+/// other one as it is. At most `limit` bytes come out. An unpacked body ends in
+/// an error unless the compressed stream came to its own end, so its end can be
+/// trusted.
+pub(super) async fn unpacked(method: &Method, mut answer: Answer, limit: u64) -> Answer {
     let encoding = answer
-        .headers()
+        .headers
         .get(CONTENT_ENCODING)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.trim().to_ascii_lowercase());
     let Some(encoding) = encoding.filter(|encoding| {
-        answer.status() == StatusCode::OK
+        answer.status == StatusCode::OK
             && matches!(encoding.as_str(), "gzip" | "x-gzip" | "deflate")
     }) else {
         return answer;
     };
     if method == Method::HEAD {
         // The length is that of the compressed body, which is never served.
-        answer.headers_mut().remove(CONTENT_ENCODING);
-        answer.headers_mut().remove(CONTENT_LENGTH);
+        answer.headers.remove(CONTENT_ENCODING);
+        answer.headers.remove(CONTENT_LENGTH);
         return answer;
     }
     let mut start = Vec::new();
@@ -192,36 +189,26 @@ pub(super) async fn unpacked(method: &Method, mut answer: Response, limit: u64) 
             Ok(Some(chunk)) => start.extend_from_slice(&chunk),
             Ok(None) => break,
             Err(error) => {
-                failed = Some(error.into());
+                failed = Some(error);
                 break;
             }
         }
     }
     let unpacker = Unpacker::of(&encoding, &start);
-    // The client's answer, put together again around the unpacked body.
-    let mut again = Builder::new()
-        .status(answer.status())
-        .version(answer.version());
-    if let Some(headers) = again.headers_mut() {
-        *headers = std::mem::take(answer.headers_mut());
-        if unpacker.is_some() {
-            headers.remove(CONTENT_ENCODING);
-            headers.remove(CONTENT_LENGTH);
-        }
-    }
     if unpacker.is_some() {
-        again = again.extension(Unpacked);
+        answer.headers.remove(CONTENT_ENCODING);
+        answer.headers.remove(CONTENT_LENGTH);
+        answer.delimited.set();
     }
-    let body = Decoding {
-        source: answer.into(),
+    // The answer, put together again around the unpacked body.
+    answer.body = Decoding {
+        source: answer.body,
         pending: start.into(),
         failed,
         unpacker,
         room: limit,
         done: false,
-    };
-    again
-        .body(Body::wrap(body))
-        .expect("the status, version and headers of an answer make one")
-        .into()
+    }
+    .boxed_unsync();
+    answer
 }

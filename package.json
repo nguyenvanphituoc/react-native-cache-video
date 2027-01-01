@@ -16,7 +16,6 @@
     "app.plugin.js",
     "plugin/build",
     "rust/dist/android/jniLibs",
-    "rust/dist/android/verifier.jar",
     "rust/dist/ios",
     "*.podspec",
     "!ios/build",

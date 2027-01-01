@@ -2,13 +2,10 @@
 
 use std::collections::BTreeSet;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::{PoisonError, RwLock};
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::Url;
-
-use super::OriginError;
+use url::Url;
 
 /// The hosts the app lets the core reach at any address.
 static ALLOWED: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
@@ -77,7 +74,7 @@ impl Guard {
 
     /// `public_only`, except in a check build with the `local-origins` feature,
     /// which also reaches the development machine's test origin.
-    pub(super) fn of_this_build() -> Self {
+    pub(crate) fn of_this_build() -> Self {
         #[cfg(feature = "local-origins")]
         return Self {
             allows: |address| address.is_loopback() || is_public(address),
@@ -149,27 +146,4 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
 
 fn system_lookup(name: &str) -> io::Result<Vec<IpAddr>> {
     Ok((name, 0).to_socket_addrs()?.map(|a| a.ip()).collect())
-}
-
-/// The lookup of the client: the connection can only go to what it gives, so a
-/// name cannot stand for one address when judged and another when used.
-impl Resolve for Guard {
-    fn resolve(&self, name: Name) -> Resolving {
-        let guard = *self;
-        Box::pin(async move {
-            let name = name.as_str().to_string();
-            let listed = is_allowed(&name);
-            let found = tokio::task::spawn_blocking(move || (guard.lookup)(&name)).await??;
-            let named = !found.is_empty();
-            let allowed: Vec<SocketAddr> = found
-                .into_iter()
-                .filter(|address| listed || (guard.allows)(*address))
-                .map(|address| SocketAddr::new(address, 0))
-                .collect();
-            if named && allowed.is_empty() {
-                return Err(OriginError::PrivateAddress.into());
-            }
-            Ok(Box::new(allowed.into_iter()) as Addrs)
-        })
-    }
 }

@@ -56,47 +56,25 @@ JavaScript proxy has no secret, and by default there is no authentication.
 
 The core also **refuses private origins**: a private, loopback, link-local or carrier address (`10/8`,
 `172.16/12`, `192.168/16`, `127/8`, `169.254/16`, `100.64/10`, `0/8`, the IPv6 forms), `localhost`, a name whose
-lookup gives one, and a redirect to one are answered 403. The address of a certificate's revocation list on
-Android is not checked this way (it is fetched by the certificate step, from what the certificate says).
+lookup gives one, and a redirect to one are answered 403. Android checks the address of a direct connection
+again before the request is written; iOS cannot (see [`docs/security.md`](../docs/security.md)).
 
 **Limits:** a playlist is at most 8 MiB, a file at most 2 GiB (a longer answer is refused with 502, or cut when
 it did not say its length), 64 connections are served at once (the next waits), and an origin silent for 30 s is
 given up on (502). The core does not bound the size of the whole cache: that is the app's `cachePolicy`.
 
-### The core downloads with its own client
+### The app's network stack makes the requests
 
-Its requests do **not** go through the app's networking stack. They skip:
+A phone build holds no HTTP client. The core hands one request at a time, through the port in
+`src/model/origin/transport.rs`, to the platform (`ios/RNCVOriginSession.mm`,
+`android/src/main/java/com/cachevideo/OriginTransport.kt`), which follows no redirect and keeps no cache. So
+the system proxy, the app's certificate pinning, App Transport Security or network security config and OkHttp
+interceptors apply, and certificates are judged by the system. Headers the player sends with a request are
+passed on to the origin, except those of the connection itself.
 
-- app interceptors,
-- the system proxy,
-- certificate pinning,
-- cookies kept by the app.
-
-Headers the player sends with a request are passed on to the origin, except those of the connection
-itself. The client speaks HTTP/1.1 only.
-
-### Certificates, and revocation on Android
-
-Certificate chains are judged by the platform's verifier. A self-signed origin is refused.
-
-Android's verifier can only check revocation over OCSP, and reports every certificate without a
-responder as revoked, including the good ones many public authorities now issue with a revocation list
-(CRL) only. For that case the core checks the host name and then fetches the certificate's own list over
-plain HTTP. The certificate is accepted when a current list, signed by its issuer, does not name it. For
-every other certificate the platform's answer stands.
-
-On Android such a certificate is therefore **refused** when:
-
-- the list cannot be fetched within 5 seconds, is larger than 16 MiB, answers with a redirect, is out of
-  date or is not signed by the issuer;
-- the certificate names no `http` list address (some very short-lived certificates name none);
-- the origin does not send the issuer's certificate.
-
-A list is reused for up to one hour, so a revocation published meanwhile is seen late. Only the origin's
-own certificate is checked against the list, not the issuers above it. The list request is made by the
-core itself, so the app's cleartext traffic setting does not apply to it.
-
-Revocation with a revoked certificate was tried in the library's tests only, not on a device.
+The C calls are `rncv_core_set_transport` and `rncv_core_hop_*` (`include/rncv_core.h`). On a development
+machine, which has no app, `cargo test` uses a reqwest client (`src/model/origin/direct.rs`), and the port's
+contract is checked against a platform that makes no connection (`tests/transport_*.rs`).
 
 ### What the core logs
 
@@ -133,10 +111,9 @@ change to the core, build again, or the iOS app can fail to compile against the 
 
 ### What the package holds
 
-`npm pack` holds `rust/dist/android/jniLibs` (four processor types), `rust/dist/android/verifier.jar` (the
-certificate verifier's Kotlin classes, so no Maven repository is declared) and `rust/dist/ios`. The library's
+`npm pack` holds `rust/dist/android/jniLibs` (four processor types) and `rust/dist/ios`. The library's
 Gradle build and its podspec pick them up where they are. `bash scripts/release/pack-check.sh contents` checks
-the package; it refuses a core built with `RNCV_LOCAL_ORIGINS=1`, the check build that may fetch from
+the package; it refuses a library that holds a network client of its own, and a core built with `RNCV_LOCAL_ORIGINS=1`, the check build that may fetch from
 `127.0.0.1` (the apps' own test origin is there; a shipped core refuses it).
 
 ## Checking
@@ -166,7 +143,7 @@ The results of the last runs, and what was never run, are in
   thousand files. `clear` leaves unlisted files, a URL ending in `.part` gives a name the index refuses, and
   `register` refuses an absolute path that spells the folder differently from the start call.
 - REQ-021, REQ-043 and REQ-050 are text outside the repository and were never compared with the build. The
-  open items of the Rust core release stay open: the revocation-list address on Android, no secret on the
+  open items of the Rust core release stay open: no secret on the
   JavaScript proxy, the playlist with a byte-order mark, and the publish workflow that never ran.
 - The index mode was observed in Release builds on virtual devices only (an iOS simulator and an Android
   emulator); not on iOS 15.1, Android API 24 or real phones.

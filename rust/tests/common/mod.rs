@@ -14,6 +14,7 @@ use rncv_core::cache_name;
 use rncv_core::origin::Origin;
 use rncv_core::server::{Cache, Server};
 
+pub mod fake;
 pub mod videos;
 
 const PATIENCE: Duration = Duration::from_secs(10);

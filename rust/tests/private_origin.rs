@@ -14,7 +14,7 @@ use rncv_core::server::{Cache, Server};
 const REFUSED: (u16, &[u8]) = (403, b"rncv-core: private origin refused");
 
 fn server(folder: &Folder, guard: Guard) -> Server {
-    let origin = Origin::guarded_by(|| true, Duration::from_secs(5), guard).unwrap();
+    let origin = Origin::guarded_by(Duration::from_secs(5), guard).unwrap();
     let cache = Cache {
         folder: folder.0.clone(),
         denylist: denylist(),

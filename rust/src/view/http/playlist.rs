@@ -120,7 +120,7 @@ fn proxied(
     let parameters = [(ORIGIN_PARAMETER, address.as_str())]
         .into_iter()
         .chain(secret.map(|secret| (SECRET_PARAMETER, secret)));
-    let query = reqwest::Url::parse_with_params("http://127.0.0.1", parameters)
+    let query = url::Url::parse_with_params("http://127.0.0.1", parameters)
         .ok()?
         .query()?
         .to_string();

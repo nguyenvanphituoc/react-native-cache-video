@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Rust core for the apps.
 #   build.sh android  -> rust/dist/android/jniLibs/<abi>/librncv_core.so
-#                        rust/dist/android/verifier.jar  (the verifier's Kotlin classes)
 #   build.sh ios      -> rust/dist/ios/RncvCore.xcframework
 #
 # RNCV_LOCAL_ORIGINS=1 builds a check core that may fetch from 127.0.0.1, for the
@@ -40,28 +39,12 @@ build_android() {
       die "$abi: a LOAD segment is not aligned to 16384: $(echo $aligns)"
     fi
     symbols="$("$NDK_BIN/llvm-nm" -D --defined-only "$lib")"
-    for symbol in init serve secret stop poll; do
+    for symbol in installTransport hopResponse hopData hopEnd addressAllowed serve secret stop poll; do
       grep -q " T Java_com_cachevideo_RustCore_$symbol\$" <<<"$symbols" ||
         die "$abi: JNI symbol for $symbol is not exported"
     done
     echo "$abi: $(stat -f %z "$lib") bytes"
   done
-
-  # The Kotlin half of the certificate verifier ships inside its crate, as an
-  # archive. Its classes go into the package as a plain jar: an app that
-  # declares no Maven repository still resolves it.
-  local manifest maven aar
-  manifest="$(cargo metadata --locked --format-version 1 --filter-platform aarch64-linux-android |
-    node -e 'let t="";process.stdin.on("data",c=>t+=c).on("end",()=>console.log(
-      JSON.parse(t).packages.find(p=>p.name==="rustls-platform-verifier-android").manifest_path))')"
-  maven="$(dirname "$manifest")/maven"
-  [ -d "$maven" ] || die "verifier Maven repository not found beside $manifest"
-  aar="$(find "$maven" -name 'rustls-platform-verifier-*.aar' | head -1)"
-  [ -n "$aar" ] || die "no verifier archive under $maven"
-  rm -rf "$out/maven" "$out/verifier.jar"
-  unzip -p "$aar" classes.jar >"$out/verifier.jar"
-  unzip -l "$out/verifier.jar" | grep -q 'org/rustls/platformverifier/CertificateVerifier.class' ||
-    die "the verifier's classes are not in $aar"
 }
 
 build_ios() {
@@ -88,7 +71,8 @@ build_ios() {
     # Rust's own standard library members carry bitcode that Apple's nm reports
     # and skips; the crate's code must be machine code that it can read.
     symbols="$(xcrun nm -gU "${slice}librncv_core.a" 2>/dev/null || true)"
-    for symbol in start serve serve_guarded secret stop poll cancel save_totals free; do
+    for symbol in set_transport hop_response hop_data hop_end \
+      start serve serve_guarded secret stop poll cancel save_totals free; do
       grep -q " T _rncv_core_$symbol\$" <<<"$symbols" ||
         die "$slice: _rncv_core_$symbol is not exported"
     done

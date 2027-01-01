@@ -20,7 +20,7 @@ Pod::Spec.new do |s|
   rust_core = "rust/dist/ios/RncvCore.xcframework"
   if File.exist?(File.join(__dir__, rust_core))
     s.vendored_frameworks = rust_core
-    s.frameworks = "Security", "CoreFoundation"
+    s.frameworks = "CoreFoundation"
   end
 
   # The core reads the size and time of the files it caches.

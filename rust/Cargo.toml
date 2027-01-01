@@ -18,16 +18,23 @@ crate-type = ["lib"]
 local-origins = []
 
 [dependencies]
+base64 = "0.22"
 flate2 = "~1.1"
+getrandom = "0.2"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+percent-encoding = "2"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+url = "2"
+
+# A development machine has no app to make the requests, so the tests use a
+# client of the core's own. An app's build has none: scripts/release/pack-check.sh
+# refuses a library that holds one.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-# 0.6 carries the Android Kotlin component inside its crate; 0.7 does not.
 rustls-platform-verifier = "0.6"
-rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

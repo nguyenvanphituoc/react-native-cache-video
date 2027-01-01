@@ -149,7 +149,8 @@ pub(crate) async fn warm(
         });
     }
     match reader.length().await {
-        Ok(_) => Ok(()),
+        // Played as far as it came, and not kept.
+        Ok(_) | Err(Unended::Closed) => Ok(()),
         Err(_) => Err(Failure::of("cut-off")),
     }
 }
@@ -180,8 +181,8 @@ async fn pass_through(
     // A player's request: no prefetch starts before its answer is read.
     let live = (method == Method::GET).then(|| core.players.enter());
     let answer = match core.origin.request(method, address, headers).await {
-        Ok(answer) if answer.status().is_success() => answer,
-        Ok(answer) => return origin_error(answer.status()),
+        Ok(answer) if answer.status.is_success() => answer,
+        Ok(answer) => return origin_error(answer.status),
         Err(error) => return refused(error),
     };
     let limit = core.origin.file_limit();
@@ -266,7 +267,8 @@ async fn cut_download(
         None => match reader.length().await {
             Ok(total) => total,
             Err(Unended::Cut) => return Some(cut_off()),
-            Err(Unended::NotHeld) => return None,
+            // The origin is asked for the range instead.
+            Err(Unended::NotHeld | Unended::Closed) => return None,
         },
     };
     let Ok(Some((first, last))) = span(asked, total) else {

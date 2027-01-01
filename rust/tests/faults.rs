@@ -4,14 +4,16 @@
 mod common;
 
 use std::ffi::{c_char, CString};
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
+use std::time::Duration;
 
 use common::{caching, denylist, eventually, Folder, Player, Upstream};
 use rncv_core::ios::{
     rncv_core_cancel, rncv_core_free, rncv_core_save_totals, rncv_core_serve, rncv_core_stop,
 };
-use rncv_core::origin::Origin;
+use rncv_core::origin::{Guard, Origin};
 use rncv_core::server::{Cache, Server};
 use rncv_core::INVALID_ARGUMENT;
 
@@ -89,7 +91,8 @@ fn log_lines_carry_host_and_file_name_at_most() {
 
 static FAULT: AtomicBool = AtomicBool::new(false);
 
-fn faulty_verifier() -> bool {
+/// Asked about the address of every hop to the test origin.
+fn faulty_guard(_: IpAddr) -> bool {
     if FAULT.swap(false, Ordering::SeqCst) {
         panic!("fault at http://127.0.0.1/boom.ts?token=PANIC-SECRET");
     }
@@ -105,7 +108,11 @@ fn a_panic_in_a_request_is_an_error_answer_and_the_server_goes_on() {
         folder: folder.0.clone(),
         denylist: denylist(),
     };
-    let origin = Origin::with_readiness(faulty_verifier).unwrap();
+    let guard = Guard {
+        allows: faulty_guard,
+        ..Guard::public_only()
+    };
+    let origin = Origin::guarded_by(Duration::from_secs(30), guard).unwrap();
     let server = Server::caching(0, origin, cache).unwrap();
     let port = server.port();
 

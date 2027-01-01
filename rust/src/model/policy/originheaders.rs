@@ -15,7 +15,8 @@
 
 use std::sync::{Arc, PoisonError, RwLock};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use hyper::header::{HeaderName, HeaderValue};
+use hyper::HeaderMap;
 
 use super::keyrules::Json;
 

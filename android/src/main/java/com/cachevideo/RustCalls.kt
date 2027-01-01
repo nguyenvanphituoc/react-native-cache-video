@@ -2,6 +2,22 @@ package com.cachevideo
 
 import android.content.Context
 import com.facebook.react.bridge.Promise
+import com.facebook.react.modules.network.OkHttpClientProvider
+
+// The one transport of this process. Its client is made from React Native's, so
+// the OkHttpClientFactory of the app applies, on the first request.
+private object AppTransport {
+  private var installed = false
+
+  @Synchronized
+  fun install(context: Context): Boolean {
+    if (!installed) {
+      val app = context.applicationContext
+      installed = RustCore.installTransport(OriginTransport { OkHttpClientProvider.createClient(app) })
+    }
+    return installed
+  }
+}
 
 // How a Rust-core call settles its promise. iOS counterpart: the RNCVSettle*
 // helpers in RNCVRustBridge.h. A build without the core rejects (a call that
@@ -39,8 +55,8 @@ internal class RustCalls(private val context: Context) {
       return
     }
     try {
-      // A verifier that did not start is reported by each request.
-      RustCore.init(context)
+      // A transport that was not taken is reported by each request.
+      AppTransport.install(context)
       val bound = start(port.toInt())
       if (bound < 0) {
         promise.reject("RUST_START_FAILED", "the Rust server did not start (code $bound)")
@@ -54,7 +70,7 @@ internal class RustCalls(private val context: Context) {
 
   fun init(promise: Promise) {
     try {
-      if (RustCore.init(context)) {
+      if (AppTransport.install(context)) {
         promise.resolve(true)
       } else {
         promise.reject("CORE_INIT_FAILED", "the Rust core did not start")

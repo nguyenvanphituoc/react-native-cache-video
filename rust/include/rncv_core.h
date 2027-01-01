@@ -1,6 +1,7 @@
 #ifndef RNCV_CORE_H
 #define RNCV_CORE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -9,6 +10,52 @@ extern "C" {
 
 #define RNCV_CORE_INVALID_ARGUMENT (-1)
 #define RNCV_CORE_NO_SERVER (-2)
+
+/*
+ * ---- The network ----------------------------------------------------------
+ *
+ * The core asks no origin itself: the app makes each request, one hop at a time,
+ * with its own network stack. It gives the core the three calls below before it
+ * starts a server; without them every request is answered 502. The core's
+ * threads make the calls, and none may wait for the network.
+ *
+ * start: one request, following no redirect and keeping no cache. `headers` are
+ * `headers_length` bytes, one "name:value\n" per header. With `allow_private`
+ * zero the app named no such host, and it must not be reached on a private
+ * address the platform can see. The pointers end with the call.
+ * resume: go on with a hop that was told to pause.
+ * cancel: stop a hop. Nothing more needs to be told about it.
+ */
+typedef void (*rncv_core_start_hop)(uint64_t id, const char *method,
+                                    const char *url, const uint8_t *headers,
+                                    size_t headers_length,
+                                    int32_t allow_private);
+typedef void (*rncv_core_hop_call)(uint64_t id);
+void rncv_core_set_transport(rncv_core_start_hop start,
+                             rncv_core_hop_call resume,
+                             rncv_core_hop_call cancel);
+
+/* The platform decompressed the body: its encoding and length are dropped. */
+#define RNCV_CORE_HOP_DECODED 1u
+/* A body cut short is told apart from one that ended. */
+#define RNCV_CORE_HOP_DELIMITED 2u
+
+/* The status and headers of hop `id`, the headers as given to start. */
+void rncv_core_hop_response(uint64_t id, int32_t status, const uint8_t *headers,
+                            size_t length, uint32_t flags);
+
+/* What rncv_core_hop_data answers. */
+#define RNCV_CORE_HOP_GO 0
+#define RNCV_CORE_HOP_PAUSE 1 /* pass on no more until resume */
+#define RNCV_CORE_HOP_GONE 2  /* the hop is not in progress: stop it */
+int32_t rncv_core_hop_data(uint64_t id, const uint8_t *data, size_t length);
+
+/* How a hop ended. */
+#define RNCV_CORE_HOP_DONE 0
+#define RNCV_CORE_HOP_UNREACHABLE 1
+#define RNCV_CORE_HOP_CERTIFICATE 2
+#define RNCV_CORE_HOP_PRIVATE 3
+void rncv_core_hop_end(uint64_t id, int32_t error, uint32_t flags);
 
 /*
  * Starts a loopback server that keeps nothing on `port` (0 takes any free

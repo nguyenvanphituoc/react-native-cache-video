@@ -2,11 +2,10 @@
 
 use hyper::header::{
     HeaderName, HeaderValue, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
-    TRANSFER_ENCODING,
 };
 use hyper::StatusCode;
 
-use crate::model::origin::Unpacked;
+use crate::model::origin::Answer;
 use crate::model::policy::cache_name::Part;
 
 /// What the origin said before the body.
@@ -17,31 +16,31 @@ pub(crate) struct Answered {
     pub content_range: Option<HeaderValue>,
     pub encoding: Option<HeaderValue>,
     pub announced: Option<u64>,
-    /// The body says itself where it ends: in chunks, or compressed.
-    pub(super) delimited: bool,
+    /// The body says itself where it ends: in chunks, compressed, or framed.
+    pub(crate) delimited: bool,
 }
 
 /// Whether the origin says its answer is a web page or other text.
-pub(super) fn is_page(answer: &reqwest::Response) -> bool {
-    let kind = answer.headers().get(CONTENT_TYPE);
+pub(super) fn is_page(answer: &Answer) -> bool {
+    let kind = answer.headers.get(CONTENT_TYPE);
     kind.and_then(|value| value.to_str().ok())
         .is_some_and(|kind| kind.trim().to_ascii_lowercase().starts_with("text/"))
 }
 
 /// Whether the origin says its answer is longer than `limit`.
-pub(crate) fn too_large(answer: &reqwest::Response, limit: u64) -> bool {
+pub(crate) fn too_large(answer: &Answer, limit: u64) -> bool {
     // The header, not the body's size hint: a HEAD answer has no body.
-    let announced = answer.headers().get(CONTENT_LENGTH);
-    let announced = announced.and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
-    announced.is_some_and(|announced| announced > limit)
+    answer
+        .content_length()
+        .is_some_and(|announced| announced > limit)
 }
 
 impl Answered {
-    pub fn of(answer: &reqwest::Response) -> Self {
-        let headers = answer.headers();
+    pub fn of(answer: &Answer) -> Self {
+        let headers = &answer.headers;
         let text = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
         Self {
-            status: answer.status(),
+            status: answer.status,
             content_type: headers.get(CONTENT_TYPE).cloned(),
             content_range: headers.get(CONTENT_RANGE).cloned(),
             encoding: headers
@@ -49,9 +48,7 @@ impl Answered {
                 .filter(|value| value.as_bytes() != b"identity")
                 .cloned(),
             announced: text(CONTENT_LENGTH).and_then(|value| value.parse().ok()),
-            delimited: answer.extensions().get::<Unpacked>().is_some()
-                || text(TRANSFER_ENCODING)
-                    .is_some_and(|value| value.to_ascii_lowercase().contains("chunked")),
+            delimited: answer.delimited.get(),
         }
     }
 

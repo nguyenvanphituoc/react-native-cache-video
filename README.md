@@ -128,8 +128,7 @@ is left untouched, with a warning); on **iOS** an App Transport Security excepti
 ### Setup of the Rust core
 
 **You need no Rust toolchain.** The package holds the built core for Android (`armeabi-v7a`,
-`arm64-v8a`, `x86`, `x86_64`) and iOS (device and simulator), and the classes of the certificate
-verifier it uses. A download is about 14 MB. Without the core in a build, `configure` is refused with `CORE_MISSING`.
+`arm64-v8a`, `x86`, `x86_64`) and iOS (device and simulator). Without the core in a build, `configure` is refused with `CORE_MISSING`.
 
 In a React Native CLI app (the Expo config plugin does this for an Expo app):
 
@@ -156,6 +155,10 @@ answer). Such an address from an earlier version is answered 403.
 **Security.** The Rust core listens on loopback only and refuses every request that lacks its secret. It also
 refuses private origins, except the hosts you list in `origin.allowPrivateHosts`. Cached files are not
 encrypted. See [`docs/security.md`](docs/security.md).
+
+**Network.** The core has no HTTP client of its own on a phone: every request to an origin, for playback and
+prefetch alike, goes through the platform's network stack, so what your app has set there applies. See
+[The network your app set up](#the-network-your-app-set-up).
 
 **How the core is laid out** (contributors): `rust/src/model`, `rust/src/view`, `rust/src/controller` and
 `rust/src/ffi`, see [`docs/architecture.md`](docs/architecture.md#the-cores-layout).
@@ -264,7 +267,7 @@ The rules (`dropParams`, `keepParams`, `dropHost`, `keepHost`, `replacePathPart`
 
 ### 7. Origin that needs headers (tokens, API keys)
 
-The Rust core calls the origin itself, so your `axios` configuration, interceptors and native HTTP client settings do not apply to it. To send a header to an origin, give **`origin.headers`**: rules by host, applied in order (a later rule wins for the same header name):
+The core asks the origin from native code, so your `axios` configuration and JavaScript interceptors do not apply to it. To send a header to an origin, give **`origin.headers`**: rules by host, applied in order (a later rule wins for the same header name):
 
 ```ts
 <CacheManagerProvider
@@ -281,6 +284,36 @@ The Rust core calls the origin itself, so your `axios` configuration, intercepto
 
 Nothing is sent to a host no rule names. When a token changes, call `cacheManager.configure({ origin: { headers } })` again: only the options you name change, and `headers: []` removes them. The core refuses headers it sets itself (`Range`, `Host`, `Content-Length`, `Connection`, `Accept-Encoding`, ...) and a bad name or value, naming the field.
 **Redirects:** the core follows them itself (at most 10) and reads the rules again for the host of each hop, so a header a rule gave is sent only to a host a rule names. A header you put on a rule is not carried to the host an origin redirects to unless a rule names that host too.
+
+## The network your app set up
+
+Requests to origins are made by `NSURLSession` on iOS and by OkHttp on Android:
+
+| Your app's setting | iOS | Android |
+|---|---|---|
+| System proxy and PAC | applies | applies |
+| Certificate pinning | `NSPinnedDomains` | `network_security_config` pins, and the `CertificatePinner` of your `OkHttpClientFactory` |
+| Cleartext `http://` origins | App Transport Security: refused without an exception | network security config: refused unless it allows the host |
+| Interceptors and DNS of your `OkHttpClientFactory` | - | apply |
+| Your own `NSURLSessionConfiguration` | `RNCVSetURLSessionConfigurationProvider` | - |
+
+A refused request is answered 502 to the player. The core still decides which addresses may be asked, which
+headers of `origin.headers` go to which host, and follows redirects itself. It sets no `User-Agent`: the
+platform's own is sent, unless the player or `origin.headers` gives one. No cookie is kept or sent unless your
+`OkHttpClientFactory` or your session configuration turns that on.
+
+On Android the client is made from React Native's `OkHttpClientProvider.createClient(context)`, once, at the
+first request: set your factory in `Application.onCreate`. On iOS, React Native's
+`RCTSetCustomNSURLSessionConfigurationProvider` has no getter, so give the library the same block:
+
+```objc
+#import <react-native-cache-video/RNCVOriginSession.h>
+// With `use_frameworks!`: <react_native_cache_video/RNCVOriginSession.h>
+
+RNCVSetURLSessionConfigurationProvider(^{
+  return NSURLSessionConfiguration.defaultSessionConfiguration; // your settings here
+});
+```
 
 ## Documentation
 

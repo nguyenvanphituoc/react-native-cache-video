@@ -10,8 +10,22 @@ Current, verified against the code — not a wish list. What is not measured is 
 - **Real phones and the oldest supported systems were not run with 1.0.** Physical Android phones (#48) and the
   oldest supported systems, iOS 15.1 and Android API 24 (#47), were never run with any version, so those cells
   are `not accepted`.
-- **The system's HTTP proxy is not used**, and neither is certificate pinning set on the app's HTTP client or App
-  Transport Security: the core has its own client. Behind a proxy-only network HLS does not play.
+- **iOS: a segment sent chunked over HTTP/1.1 is not kept.** `NSURLSession` takes a connection closed between
+  two chunks for the end of the body, so such a body is played and not written to the cache. A body with a
+  `Content-Length`, and any body over HTTP/2 or HTTP/3, is kept. Android keeps chunked bodies.
+- **A body with no `Content-Length` and no mark of its end can be cut without anyone knowing** (on iOS this
+  includes chunked HTTP/1.1). The player gets what came. Nothing of it is kept, and a byte range of an `.mp4`
+  that is still downloading is then asked of the origin.
+- **iOS: a body that says it is gzip and is not fails.** `NSURLSession` unpacks it before the library sees it.
+- **iOS: the private-origin check is of the name, not of the connection.** The core looks the name up before a
+  request and `NSURLSession` looks it up again, so a name that answers differently the second time (DNS
+  rebinding) is not caught. Behind a proxy, on both platforms, the proxy's look-up decides.
+- **Android: with a system HTTP proxy, the player's requests to `127.0.0.1` can go to the proxy** and never reach
+  the local server (seen on an Android 16 emulator with a global proxy and no bypass list). Add `127.0.0.1` to the
+  proxy's bypass list, or have your `OkHttpClientFactory` set a `ProxySelector` that answers `Proxy.NO_PROXY`
+  for it.
+- **At most 16 requests wait at once for a player that does not read.** A further one fails, and can be
+  asked again.
 - **A slow origin can leave the first screen blank for long.** With segments arriving slower than they play, one
   iOS run showed no picture for over 110 s although all had arrived after 41 s. The cause is not known.
 - **Under `cache.maxVideos`, segments and playlists of HLS videos that no index lists are counted only once the

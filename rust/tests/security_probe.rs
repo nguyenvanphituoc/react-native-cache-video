@@ -205,7 +205,7 @@ fn the_secret_is_not_the_same_twice() {
 
 /// A server with the rule of the shipped core: public addresses only.
 fn shipped_rule(folder: &Folder) -> Server {
-    let origin = Origin::guarded_by(|| true, Duration::from_secs(5), Guard::public_only()).unwrap();
+    let origin = Origin::guarded_by(Duration::from_secs(5), Guard::public_only()).unwrap();
     caching(folder, origin)
 }
 

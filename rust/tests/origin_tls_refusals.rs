@@ -1,10 +1,11 @@
 //! What the origin client refuses without a device: addresses it will not
-//! connect to, and a platform verifier that was never started.
+//! connect to, and a platform that never gave its network stack.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Arc;
 
-use rncv_core::origin::{Origin, OriginError};
+use rncv_core::origin::{Guard, Origin, OriginError, Relay, SILENCE};
 use rncv_core::server::Server;
 
 /// A listener that nothing should reach.
@@ -61,8 +62,6 @@ fn plain_origin() -> u16 {
     port
 }
 
-/// A platform verifier that answers what it is told to.
-
 #[test]
 fn passes_an_http_origin_through() {
     let server = Server::start(0, Origin::platform().unwrap()).unwrap();
@@ -100,12 +99,17 @@ fn refuses_addresses_that_are_not_web_addresses_without_connecting() {
 }
 
 #[test]
-fn answers_with_an_error_while_the_verifier_is_not_ready() {
-    let server = Server::start(0, Origin::with_readiness(|| false).unwrap()).unwrap();
+fn answers_with_an_error_while_no_transport_is_attached() {
+    let guard = Guard {
+        allows: |address| address.is_loopback(),
+        ..Guard::public_only()
+    };
+    let relay = Arc::new(Relay::new(SILENCE));
+    let server = Server::start(0, Origin::over(relay, guard)).unwrap();
     let trap = Trap::new();
     for scheme in ["https", "http"] {
         let address = format!("{scheme}://127.0.0.1:{}/a.ts", trap.port());
-        let expected = (502, OriginError::VerifierNotReady.to_string());
+        let expected = (502, OriginError::NotReady.to_string());
         assert_eq!(get(server.port(), &proxied(&address)), expected);
     }
     assert!(!trap.was_reached());

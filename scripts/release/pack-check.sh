@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What the published package holds: the core for every processor type, the iOS
-# framework, the verifier's classes, and nothing that is only for tests.
+# framework, no second network client in either, and nothing that is only for
+# tests.
 #
 #   pack-check.sh contents   pack this checkout (`npm pack`) and inspect the file
 #   pack-check.sh self-test  the inspection fails when it should; no packing
@@ -23,7 +24,9 @@ LOCAL_MARK="rncv-local-origins-allowed"
 CORE_TEXT="rncv-core: origin certificate refused"
 ABIS="armeabi-v7a arm64-v8a x86 x86_64"
 IOS_SLICES="ios-arm64 ios-arm64_x86_64-simulator"
-VERIFIER_CLASS="org/rustls/platformverifier/CertificateVerifier.class"
+# The crates of the client the tests use. A phone asks origins with the app's
+# network stack, so a shipped library holds neither.
+SECOND_CLIENT='reqwest|rustls'
 # the old native servers and downloads, by file name or by what a file says
 REMOVED_CODE='GCDWebServer|nanohttpd|downloadToFile|httpServerResponseReceived'
 FAILURES=0
@@ -51,7 +54,7 @@ inspect_tarball() {
 
 # inspect <the unpacked package folder>
 inspect() {
-  local root="$1" abi slice lib entries bad names texts
+  local root="$1" abi slice lib bad names texts
   [ -d "$root" ] || cannot "there is no package folder to inspect"
 
   names="$(cd "$root" && find . | grep -iE "$REMOVED_CODE")"
@@ -76,14 +79,6 @@ inspect() {
     fi
   done
 
-  lib="$root/rust/dist/android/verifier.jar"
-  entries="$(unzip -l "$lib" 2>/dev/null)"
-  if grep -qF "$VERIFIER_CLASS" <<<"$entries"; then
-    pass "android verifier classes"
-  else
-    fail android-verifier MISSING_VERIFIER "verifier.jar is missing or lacks $VERIFIER_CLASS"
-  fi
-
   if [ -s "$root/rust/dist/ios/RncvCore.xcframework/Info.plist" ]; then
     for slice in $IOS_SLICES; do
       lib="$root/rust/dist/ios/RncvCore.xcframework/$slice/librncv_core.a"
@@ -105,6 +100,13 @@ inspect() {
     fail local-origins LOCAL_ORIGINS "built with the loopback allowance: ${bad//$root\//}"
   else
     pass "no library was built with the loopback allowance"
+  fi
+
+  bad="$(grep -rlaE "$SECOND_CLIENT" "$root/rust/dist" 2>/dev/null)"
+  if [ -n "$bad" ]; then
+    fail second-client SECOND_CLIENT "a library holds its own network client: ${bad//$root\//}"
+  else
+    pass "no library holds a second network client"
   fi
 
   # LIBRARY-07: no tests, no mocks
@@ -155,10 +157,6 @@ fake() {
     mkdir -p "$root/rust/dist/android/jniLibs/$abi"
     echo "$CORE_TEXT" >"$root/rust/dist/android/jniLibs/$abi/librncv_core.so"
   done
-  mkdir -p "$root/rust/dist/android/classes/$(dirname "$VERIFIER_CLASS")"
-  echo class >"$root/rust/dist/android/classes/$VERIFIER_CLASS"
-  (cd "$root/rust/dist/android/classes" && zip -q -r ../verifier.jar .)
-  rm -rf "$root/rust/dist/android/classes"
   mkdir -p "$root/rust/dist/ios/RncvCore.xcframework"
   echo plist >"$root/rust/dist/ios/RncvCore.xcframework/Info.plist"
   for slice in $IOS_SLICES; do
@@ -226,8 +224,8 @@ self_test() {
   expect "a framework missing a slice" fail MISSING_LIBRARY "$work/c"
 
   fake "$work/d"
-  rm "$work/d/rust/dist/android/verifier.jar"
-  expect "a package without the verifier's classes" fail MISSING_VERIFIER "$work/d"
+  echo "src/index.crates.io/rustls-0.23.0/src/lib.rs" >>"$work/d/rust/dist/android/jniLibs/x86_64/librncv_core.so"
+  expect "a library that holds its own network client" fail SECOND_CLIENT "$work/d"
 
   fake "$work/e"
   mkdir -p "$work/e/src/__mock__"

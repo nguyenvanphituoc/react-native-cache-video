@@ -135,7 +135,7 @@ pub(crate) async fn fetch(
         .await;
     let limit = listed.core.origin.file_limit();
     let failure = match &answer {
-        Ok(answer) if answer.status().is_success() => {
+        Ok(answer) if answer.status.is_success() => {
             if too_large(answer, limit) {
                 Some((StatusCode::BAD_GATEWAY, OriginError::TooLarge.to_string()))
             } else if is_mp4(&listed.core, &address) && is_page(answer) {
@@ -147,7 +147,7 @@ pub(crate) async fn fetch(
                 None
             }
         }
-        Ok(answer) => Some((answer.status(), ORIGIN_ERROR.to_string())),
+        Ok(answer) => Some((answer.status, ORIGIN_ERROR.to_string())),
         Err(error) => Some((error.status(), error.to_string())),
     };
     let mut answer = match (answer, failure) {
@@ -161,7 +161,7 @@ pub(crate) async fn fetch(
             return;
         }
     };
-    let answered = Answered::of(&answer);
+    let mut answered = Answered::of(&answer);
     let temp = Temp(temp_path(&listed.file));
     // A disk that takes nothing only means nothing is kept: the players still
     // get their bytes.
@@ -181,6 +181,8 @@ pub(crate) async fn fetch(
             Err(_) => break false,
         }
     };
+    // Some transports say only at the end how the body was framed.
+    answered.delimited = answer.delimited.get();
     let mut keep = ended && feed.on_disk();
     // An empty MP4 is served and not kept.
     if received == 0 && is_mp4(&listed.core, &address) {
@@ -217,5 +219,5 @@ pub(crate) async fn fetch(
         ),
     );
     drop(listed);
-    feed.end(ended);
+    feed.end(ended, answered.ends_when_closed());
 }

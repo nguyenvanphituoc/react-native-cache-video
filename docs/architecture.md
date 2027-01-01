@@ -19,7 +19,8 @@ There is one engine, the Rust core, and one configuration: the `CoreConfig` obje
 flowchart LR
   P["Video player"] --> S["Rust server<br/>127.0.0.1, secret per start"]
   S --> C["File cache<br/>(index written atomically)"]
-  S --> O["CDN / origin"]
+  S -->|"one request at a time"| N["NSURLSession / OkHttp<br/>of the app"]
+  N --> O["CDN / origin"]
   M["CacheManager (JS)<br/>configure, poll every 500 ms"] -.->|"control only"| S
   D["Your policy<br/>chooseVictims, keyRules, onLog"] --> M
 ```
@@ -45,11 +46,26 @@ The core is one crate. Every file but `lib.rs` is in one of four folders, and de
 flowchart LR
   F["rust/src/ffi<br/>C interface (iOS), JNI (Android)"] --> C["rust/src/controller<br/>HTTP requests, app calls"]
   C --> V["rust/src/view<br/>HTTP answers, playlists, JSON"]
-  C --> M["rust/src/model<br/>downloads, index, prefetch,<br/>keys, origin client and guard"]
+  C --> M["rust/src/model<br/>downloads, index, prefetch,<br/>keys, origin policy and guard,<br/>transport port"]
   V --> M
 ```
 
 The model knows no view, controller or foreign interface; the view knows no controller.
+
+## The network
+
+The core makes no connection to an origin on a phone. The model has a port, `Transport`: one request (method,
+URL, headers) gives a status, headers and a body read at the caller's pace, and dropping it cancels. The core
+keeps the policy above it: which address may be asked, the private-origin check, headers by host, redirects and
+the credentials dropped at them, limits and decoding.
+
+| Where | Transport | Backpressure |
+|---|---|---|
+| iOS | `ios/RNCVOriginSession.mm`, `NSURLSession` | the queue of the session's callbacks waits; a session carries one request at a time |
+| Android | `android/.../OriginTransport.kt`, OkHttp from `OkHttpClientProvider` | the request's thread stops reading |
+| tests on a development machine | `rust/src/model/origin/direct.rs`, reqwest; not in a phone build | the body is read when asked for |
+
+The platform is told to pause when 1 MiB of one body waits in the core, and to go on at 256 KiB.
 
 ## Downloads
 

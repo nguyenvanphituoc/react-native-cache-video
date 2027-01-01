@@ -649,21 +649,24 @@ dependencies = [
 name = "rncv_core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "core-foundation-sys",
  "flate2",
+ "getrandom",
  "http-body-util",
  "hyper",
  "hyper-util",
  "jni",
  "libc",
+ "percent-encoding",
  "rcgen",
  "reqwest",
  "rncv_core",
  "rustls",
  "rustls-platform-verifier",
- "rustls-webpki",
  "serde_json",
  "tokio",
+ "url",
 ]
 
 [[package]]
