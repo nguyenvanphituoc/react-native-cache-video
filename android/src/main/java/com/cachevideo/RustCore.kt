@@ -1,7 +1,5 @@
 package com.cachevideo
 
-import android.content.Context
-
 // The JNI side of the Rust core; the signatures are fixed by
 // rust/src/ffi/android/. The first use loads the library and throws a
 // LinkageError when the app was built without it.
@@ -10,8 +8,21 @@ internal object RustCore {
     System.loadLibrary("rncv_core")
   }
 
-  /** One-time start-up of the platform certificate verifier. */
-  external fun init(context: Context): Boolean
+  /** Gives the core the app's network stack; without it every request is answered 502. */
+  external fun installTransport(transport: OriginTransport): Boolean
+
+  // What OriginTransport tells about the hop `id`: the rncv_core_hop_* calls of
+  // rust/include/rncv_core.h, with the same numbers.
+
+  external fun hopResponse(id: Long, status: Int, headers: String, flags: Int)
+
+  /** 0 to go on, 1 to wait for `resume`, 2 to stop the hop. */
+  external fun hopData(id: Long, data: ByteArray, length: Int): Int
+
+  external fun hopEnd(id: Long, error: Int)
+
+  /** Whether a connection may go to the IP address `address`. */
+  external fun addressAllowed(address: String): Boolean
 
   /** Starts the app's guarded caching server: its port, or a negative code. */
   external fun serve(port: Int, cacheFolder: String, denylist: String): Int

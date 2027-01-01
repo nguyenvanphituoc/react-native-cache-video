@@ -7,7 +7,7 @@ use hyper::{HeaderMap, Method, Response, StatusCode};
 
 use crate::model::download::{name_of, store, Answered};
 use crate::model::naming::Naming;
-use crate::model::origin::{Moved, OriginError};
+use crate::model::origin::{Answer, OriginError};
 use crate::model::playlist::{closed_whole, from_store, listed, playlist_text, to_store, Closed};
 use crate::model::policy::cache_name::{self, Address};
 use crate::model::registry::Writing;
@@ -41,16 +41,19 @@ pub(crate) async fn answer(
 
     let asked = headers.clone();
     let failure = match core.origin.request(Method::GET, address, headers).await {
-        Ok(answer) if answer.status().is_success() => {
-            let answered = Answered::of(&answer);
-            let moved = answer.extensions().get::<Moved>().cloned();
+        Ok(mut answer) if answer.status.is_success() => {
+            let mut answered = Answered::of(&answer);
+            let moved = answer.moved.take();
+            let delimited = answer.delimited.clone();
             match whole_body(answer).await {
                 Ok(body) => {
+                    // Some transports say only at the end how it was framed.
+                    answered.delimited = delimited.get();
                     let Some(text) = playlist_text(&body) else {
                         return unchanged(&answered, body);
                     };
                     if let (Some(file), Some(writing)) = (&file, &writing) {
-                        let kept = to_store(&body, moved.as_ref().map(|to| to.0.as_str()));
+                        let kept = to_store(&body, moved.as_deref());
                         let length = body.len() as u64;
                         let whole = answered.is_whole_file(length)
                             || (answered.ends_when_closed()
@@ -59,14 +62,14 @@ pub(crate) async fn answer(
                         // A playlist that cannot be written is still served.
                         writing.fresh(kept.len() as u64, || whole && store(file, &kept));
                     }
-                    let final_base = moved.and_then(|to| cache_name::parse(&to.0));
+                    let final_base = moved.and_then(|to| cache_name::parse(&to));
                     let base = final_base.as_ref().unwrap_or(base);
                     return rewritten(core, address, text, base, name, writing.as_ref());
                 }
                 Err(failure) => failure,
             }
         }
-        Ok(answer) => origin_error(answer.status()),
+        Ok(answer) => origin_error(answer.status),
         Err(error) => refused(error),
     };
 
@@ -99,7 +102,7 @@ async fn whole_although_closed(core: &Core, address: &str, asked: HeaderMap, tex
         Closed::IfTheSameAgain => {
             let again = core.origin.request(Method::GET, address, asked).await;
             match again {
-                Ok(answer) if answer.status() == StatusCode::OK => whole_body(answer)
+                Ok(answer) if answer.status == StatusCode::OK => whole_body(answer)
                     .await
                     .is_ok_and(|body| playlist_text(&body) == Some(text)),
                 _ => false,
@@ -109,7 +112,7 @@ async fn whole_although_closed(core: &Core, address: &str, asked: HeaderMap, tex
 }
 
 /// The body of a playlist answer, or why there is none.
-async fn whole_body(mut answer: reqwest::Response) -> Result<Bytes, Response<Body>> {
+async fn whole_body(mut answer: Answer) -> Result<Bytes, Response<Body>> {
     let announced = answer.content_length().unwrap_or(0);
     if announced > PLAYLIST_LIMIT as u64 {
         return Err(refused(OriginError::TooLarge));

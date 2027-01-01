@@ -32,6 +32,7 @@ RCT_EXPORT_METHOD(rustServe: (id) port
         reject(@"RUST_START_FAILED", @"not a port", nil);
         return;
     }
+    RNCVAttachTransport();
     RNCVSettleStart(rncv_core_serve_guarded([(NSNumber *)port intValue], RNCVText(cacheFolder), RNCVText(denylist)),
                     resolve, reject);
 #else
@@ -162,12 +163,13 @@ RCT_EXPORT_METHOD(rustIndexStop)
 #endif
 }
 
-// Loads the core: CORE_MISSING for a build without it. The library is linked, so
-// there is nothing more to start on iOS.
+// Loads the core and gives it the network stack: CORE_MISSING for a build
+// without it. The library is linked, so nothing here can fail.
 RCT_EXPORT_METHOD(rustInit: (RCTPromiseResolveBlock) resolve
                   reject: (RCTPromiseRejectBlock) reject)
 {
 #ifdef RNCV_HAS_RUST_CORE
+    RNCVAttachTransport();
     resolve(@YES);
 #else
     reject(@"CORE_MISSING", @"the Rust core is not in this build", nil);

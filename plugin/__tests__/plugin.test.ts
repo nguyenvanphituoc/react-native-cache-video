@@ -156,19 +156,19 @@ describe('withRnCacheVideo — Android network security config', () => {
   });
 });
 
-describe('withRnCacheVideo — certificate verifier', () => {
+describe('withRnCacheVideo — the core in the build', () => {
   it('leaves the root build.gradle alone: no repository to declare', () => {
     const config = withRnCacheVideo(baseConfig()) as any;
     expect(config.mods.android.projectBuildGradle).toBeUndefined();
   });
 
-  it('is found by the library build as a jar beside the core', async () => {
+  it('is found by the library build beside the module, with no jar', async () => {
     const gradle = await fs.readFile(
       path.join(__dirname, '..', '..', 'android', 'build.gradle'),
       'utf8'
     );
     expect(gradle).toContain('file("../rust/dist/android")');
-    expect(gradle).toContain('files(new File(rustDist, "verifier.jar"))');
+    expect(gradle).not.toContain('verifier.jar');
     expect(gradle).not.toContain('maven {');
   });
 });

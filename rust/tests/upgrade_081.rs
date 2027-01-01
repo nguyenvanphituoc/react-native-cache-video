@@ -112,7 +112,7 @@ fn offline(app: &App) -> Server {
         allows: |_| false,
         lookup: |_| Err(io::ErrorKind::NotFound.into()),
     };
-    let origin = Origin::guarded_by(|| true, Duration::from_secs(5), guard).unwrap();
+    let origin = Origin::guarded_by(Duration::from_secs(5), guard).unwrap();
     let cache = Cache {
         folder: app.folder.0.clone(),
         denylist: denylist(),

@@ -23,7 +23,7 @@ const FILE_LIMIT: usize = 100;
 const TOO_LARGE: &[u8] = b"rncv-core: origin answer too large";
 
 fn server(folder: &Folder, patience: Duration) -> Server {
-    let origin = Origin::with_patience(|| true, patience)
+    let origin = Origin::with_patience(patience)
         .unwrap()
         .with_file_limit(FILE_LIMIT as u64);
     let cache = Cache {

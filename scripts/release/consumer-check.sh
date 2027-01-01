@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # A consumer builds with the packed package and no Rust toolchain.
 #
-#   consumer-check.sh cli-android   the React Native CLI app, Android Release, no
-#                                   Maven repository declared for the verifier
+#   consumer-check.sh cli-android   the React Native CLI app, Android Release
 #   consumer-check.sh cli-ios | expo-android | expo-ios
 #   consumer-check.sh all           pack check, then the four cells one by one
 #

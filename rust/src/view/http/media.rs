@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 
 use super::{channel_body, set, text, Body, BoxError, Chunk};
 use crate::model::download::Reader;
+use crate::model::origin::Answer;
 use crate::model::policy::cache_name;
 
 const READ_CHUNK: usize = 64 * 1024;
@@ -184,18 +185,17 @@ fn streamed(mut reader: Reader, until: u64) -> Body {
 }
 
 /// The origin's answer as it arrives, cut off after `limit` bytes.
-pub(crate) fn relayed(answer: reqwest::Response, limit: u64, kind: &'static str) -> Response<Body> {
-    let (head, body) = hyper::http::Response::<reqwest::Body>::from(answer).into_parts();
+pub(crate) fn relayed(answer: Answer, limit: u64, kind: &'static str) -> Response<Body> {
     let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-    let mut response = Response::new(Limited::new(body, limit).boxed_unsync());
-    *response.status_mut() = head.status;
+    let mut response = Response::new(Limited::new(answer.body, limit).boxed_unsync());
+    *response.status_mut() = answer.status;
     for name in [
         CONTENT_LENGTH,
         CONTENT_RANGE,
         ACCEPT_RANGES,
         CONTENT_ENCODING,
     ] {
-        if let Some(value) = head.headers.get(&name) {
+        if let Some(value) = answer.headers.get(&name) {
             response.headers_mut().insert(name, value.clone());
         }
     }

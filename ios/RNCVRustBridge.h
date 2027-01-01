@@ -34,6 +34,16 @@ static inline BOOL RNCVRejectedForFewArguments(RCTPromiseRejectBlock reject, NSA
 }
 
 #ifdef RNCV_HAS_RUST_CORE
+// Gives the core the app's network stack (RNCVOriginSession.mm). Before a
+// server starts; calling again does nothing.
+#ifdef __cplusplus
+extern "C" {
+#endif
+void RNCVAttachTransport(void);
+#ifdef __cplusplus
+}
+#endif
+
 static inline BOOL RNCVIsBool(id value) {
     return value != nil && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
 }

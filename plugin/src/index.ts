@@ -18,8 +18,9 @@ import * as path from 'path';
  *   - iOS:     an ATS exception for localhost / 127.0.0.1 (localhost is NOT ATS-exempt here —
  *              proven by the bundled example/ios Info.plist)
  *
- * Nothing else is needed for the Rust core: the package holds its libraries and the certificate
- * verifier's classes, which the library's own Gradle build picks up.
+ * Nothing else is needed for the Rust core: the package holds its libraries, which the library's
+ * own Gradle build picks up. Origins are asked with the app's network stack, so what the app's
+ * own settings refuse (cleartext to a remote origin, for one) stays refused.
  *
  * The plugin injects exactly that and nothing else. The TurboModule itself autolinks through
  * React Native autolinking (which Expo prebuild respects), so no autolinking glue is added.

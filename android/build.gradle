@@ -88,13 +88,6 @@ tasks.configureEach { task ->
     task.outputs.upToDateWhen { false }
   }
 }
-if (new File(rustDist, "verifier.jar").isFile()) {
-  // The certificate verifier's Kotlin classes, as a jar beside the core: no
-  // Maven repository to declare, in a React Native CLI app or an Expo one.
-  dependencies {
-    implementation files(new File(rustDist, "verifier.jar"))
-  }
-}
 
 react {
   jsRootDir = file("../src/")

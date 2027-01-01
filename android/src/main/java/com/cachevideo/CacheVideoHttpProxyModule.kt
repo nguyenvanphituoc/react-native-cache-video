@@ -93,7 +93,7 @@ class CacheVideoHttpProxyModule(private val reactContext: ReactApplicationContex
     }
   }
 
-  // Loads the core and starts its certificate verifier. CORE_MISSING for a
+  // Loads the core and gives it the network stack. CORE_MISSING for a
   // build without the library, CORE_INIT_FAILED when the start-up failed.
   override fun rustInit(promise: Promise) {
     rust.init(promise)

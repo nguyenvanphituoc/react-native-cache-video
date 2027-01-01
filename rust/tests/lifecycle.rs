@@ -126,7 +126,7 @@ fn an_origin_that_never_answers_ends_in_an_error_status() {
     let (open, closed) = gate();
     let upstream = Upstream::new(move |_, _| wait_at(&closed));
     let folder = Folder::new();
-    let origin = Origin::with_patience(|| true, Duration::from_millis(200)).unwrap();
+    let origin = Origin::with_patience(Duration::from_millis(200)).unwrap();
     let cache = Cache {
         folder: folder.0.clone(),
         denylist: denylist(),

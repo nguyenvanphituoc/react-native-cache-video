@@ -180,8 +180,8 @@ async fn pass_through(
     // A player's request: no prefetch starts before its answer is read.
     let live = (method == Method::GET).then(|| core.players.enter());
     let answer = match core.origin.request(method, address, headers).await {
-        Ok(answer) if answer.status().is_success() => answer,
-        Ok(answer) => return origin_error(answer.status()),
+        Ok(answer) if answer.status.is_success() => answer,
+        Ok(answer) => return origin_error(answer.status),
         Err(error) => return refused(error),
     };
     let limit = core.origin.file_limit();

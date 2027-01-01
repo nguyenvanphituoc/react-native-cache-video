@@ -165,13 +165,7 @@ impl Server {
 /// 128 bits of the system's secure random source, as hex.
 fn new_secret() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    // As in `origin`: the other provider is far larger.
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    provider
-        .secure_random
-        .fill(&mut bytes)
-        .map_err(|_| io::Error::other("no secure random bytes"))?;
+    getrandom::getrandom(&mut bytes).map_err(|_| io::Error::other("no secure random bytes"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 

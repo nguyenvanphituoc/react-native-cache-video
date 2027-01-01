@@ -1,6 +1,7 @@
-//! The shared native core: a loopback server that caches HLS for the player,
-//! whose origin requests are checked by the platform certificate verifier, and
-//! the entry points the iOS and Android modules call. It carries no React
+//! The shared native core: a loopback server that caches HLS for the player, the
+//! cache and the download logic, and the entry points the iOS and Android
+//! modules call. It asks no origin itself: each request is made by the app's own
+//! network stack, through the transport of `model::origin`. It carries no React
 //! Native type.
 //!
 //! Four layers, and dependencies point one way, `ffi` -> `controller` ->

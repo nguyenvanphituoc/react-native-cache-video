@@ -42,7 +42,7 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        Self::over(|guard| Origin::guarded_by(|| true, Duration::from_secs(5), guard))
+        Self::over(|guard| Origin::guarded_by(Duration::from_secs(5), guard))
     }
 
     fn over(client: impl FnOnce(Guard) -> io::Result<Origin>) -> Self {

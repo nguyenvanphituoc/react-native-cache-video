@@ -1,6 +1,6 @@
 //! What a redirect changes for the headers of the next request.
 
-use reqwest::Url;
+use url::Url;
 
 /// Whether `to` is the same origin as `from`: the same scheme, host and port
 /// (the default port of the scheme when none is written). Credentials stay on

@@ -4,8 +4,10 @@
 use std::ffi::{c_char, CStr, CString};
 
 mod features;
+mod transport;
 
 pub use features::*;
+pub use transport::*;
 
 /// Sends the core's lines to the system log.
 #[cfg(target_vendor = "apple")]

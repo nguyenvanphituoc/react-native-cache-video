@@ -10,8 +10,8 @@ use hyper::header::{
     PROXY_AUTHORIZATION, RANGE, TE, TRAILER, TRANSFER_ENCODING, UPGRADE,
 };
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
-use reqwest::Url;
 use tokio::sync::watch;
+use url::Url;
 
 use super::accept::{caught, until_stopped};
 use super::{media, playlist};

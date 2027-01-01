@@ -1,33 +1,35 @@
-//! The origin servers: the client, the addresses it may reach and why it gives
-//! up. An error never carries the address that was asked for.
+//! The origin servers: what is asked of them, the addresses that may be reached,
+//! the transport that carries a hop and why a request gives up. An error never
+//! carries the address that was asked for.
 
 use std::error::Error;
 use std::fmt;
 
-use reqwest::StatusCode;
+use hyper::StatusCode;
 
 mod client;
 mod decode;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod direct;
 mod guard;
 mod hop;
-mod revocation;
+mod relay;
+mod relayed_hop;
+mod transport;
 
 pub(crate) use client::is_web_address;
-#[cfg(target_os = "android")]
-pub(crate) use client::verifier_started;
-pub(crate) use client::Moved;
 pub use client::Origin;
-pub(crate) use decode::Unpacked;
 pub(crate) use guard::allow_private_hosts;
 pub use guard::{is_public, Guard};
-pub use revocation::OcspOnlyPlatform;
+pub use relay::{Flow, Platform, Relay, DECODED, DELIMITED, SILENCE};
+pub use transport::{Answer, BoxError, Delimited, HopBody, HopRequest, Pending, Transport};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OriginError {
     /// Not an `http` or `https` address with a host.
     BadAddress,
-    /// The platform verifier was not started, so nothing can be checked.
-    VerifierNotReady,
+    /// The app's platform gave no transport, so nothing can be asked.
+    NotReady,
     CertificateRefused,
     /// The address, or what its name stands for, is not a public one.
     PrivateAddress,
@@ -53,7 +55,7 @@ impl fmt::Display for OriginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::BadAddress => "rncv-core: not an http or https address",
-            Self::VerifierNotReady => "rncv-core: certificate verifier not initialised",
+            Self::NotReady => "rncv-core: network transport not initialised",
             Self::CertificateRefused => "rncv-core: origin certificate refused",
             Self::PrivateAddress => "rncv-core: private origin refused",
             Self::TooLarge => "rncv-core: origin answer too large",

@@ -195,7 +195,7 @@ fn listed(text: &str, segments: usize) -> Vec<String> {
 
 /// The origin address a served address stands for.
 fn origin_of(served: &str) -> Option<String> {
-    reqwest::Url::parse(served)
+    url::Url::parse(served)
         .ok()?
         .query_pairs()
         .find(|(name, _)| name == ORIGIN_PARAMETER)

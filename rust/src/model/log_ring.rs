@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use reqwest::Url;
+use url::Url;
 
 static SINK: OnceLock<fn(&str)> = OnceLock::new();
 /// The platform log. Reaching it is a foreign call, so `ffi` hands it over.
